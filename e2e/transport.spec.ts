@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   chromium,
   expect,
@@ -39,6 +40,19 @@ async function openParticipant(context: BrowserContext, query = ''): Promise<Pag
   const page = await context.newPage();
   await page.goto(`harness/transport.html${query}`);
   return page;
+}
+
+const newBrokerToken = (): string => randomBytes(32).toString('base64url');
+
+function tryHost(
+  page: Page,
+  code: string,
+  brokerToken?: string,
+): ReturnType<Window['harness']['host']> {
+  return page.evaluate((args) => window.harness.host(args.roomCode, false, args.brokerToken), {
+    roomCode: code,
+    brokerToken,
+  });
 }
 
 async function hostRoom(page: Page, code: string, greet = false): Promise<void> {
@@ -754,6 +768,192 @@ test.describe('peer transport', () => {
     } finally {
       await broker?.stop();
     }
+  });
+
+  test.describe('recovery', () => {
+    test('a host takes its code back with its saved token while the broker still holds the old registration', async ({
+      context,
+    }) => {
+      const code = randomCode();
+      const token = newBrokerToken();
+      const stale = await openParticipant(context);
+      expect(await tryHost(stale, code, token)).toEqual(OK);
+      const reborn = await openParticipant(context);
+
+      const startedAt = Date.now();
+      expect(await tryHost(reborn, code, token)).toEqual(OK);
+      expect(Date.now() - startedAt).toBeLessThan(8_000);
+
+      const ada = await seatPlayer(context, code, 'Ada');
+      await seatedPeer(reborn, 'Ada');
+      await reborn.evaluate(() => window.harness.broadcast({ type: 'syncPing', pingId: 31 }));
+      await expect
+        .poll(() => ada.evaluate(() => window.harness.receivedFromHost), SETTLE)
+        .toEqual([{ type: 'syncPing', pingId: 31 }]);
+      expect(await stale.evaluate(() => window.harness.receivedFromPlayers)).toEqual([]);
+    });
+
+    test('a host takes its code back with its saved token after the old page is gone', async ({
+      context,
+    }) => {
+      const port = await freePort();
+      const query = `?port=${port}`;
+      const code = randomCode();
+      const token = newBrokerToken();
+      const broker = await startBroker(port);
+      try {
+        const old = await openParticipant(context, query);
+        expect(await tryHost(old, code, token)).toEqual(OK);
+        await old.close();
+        const reborn = await openParticipant(context, query);
+
+        expect(await tryHost(reborn, code, token)).toEqual(OK);
+        expect(await brokerLists(port, hostIdOf(code as RoomCode))).toBe(true);
+      } finally {
+        await broker.stop();
+      }
+    });
+
+    test('a different token, or none, does not take a held code', async ({ context }) => {
+      const code = randomCode();
+      const holder = await openParticipant(context);
+      expect(await tryHost(holder, code, newBrokerToken())).toEqual(OK);
+      const other = await openParticipant(context);
+
+      expect(await tryHost(other, code, newBrokerToken())).toEqual({
+        success: false,
+        error: 'codeTaken',
+      });
+      expect(await tryHost(other, code)).toEqual({ success: false, error: 'codeTaken' });
+    });
+
+    test('a token that is not in the saved format is refused before the broker is contacted', async ({
+      context,
+    }) => {
+      const port = await freePort();
+      const page = await openParticipant(context, `?port=${port}`);
+
+      expect(await tryHost(page, randomCode(), 'x&token=y')).toEqual({
+        success: false,
+        error: 'connectionFailed',
+      });
+    });
+
+    test('reclaiming against a broker that never answers gives brokerUnreachable at the timeout', async ({
+      context,
+    }) => {
+      const port = await freePort();
+      const stop = await startSilentListener(port);
+      try {
+        const page = await openParticipant(context, `?port=${port}&timeoutMs=3000`);
+
+        const startedAt = Date.now();
+        expect(await tryHost(page, randomCode(), newBrokerToken())).toEqual({
+          success: false,
+          error: 'brokerUnreachable',
+        });
+        expect(Date.now() - startedAt).toBeLessThan(6_000);
+      } finally {
+        await stop();
+      }
+    });
+
+    test('registering again keeps connected players and leaves the code held', async ({
+      context,
+    }) => {
+      const port = await freePort();
+      const query = `?port=${port}`;
+      const code = randomCode();
+      const broker = await startBroker(port);
+      try {
+        const host = await openParticipant(context, query);
+        expect(await tryHost(host, code, newBrokerToken())).toEqual(OK);
+        const ada = await seatPlayer(context, code, 'Ada', query);
+        await seatedPeer(host, 'Ada');
+
+        expect(await host.evaluate(() => window.harness.reregister())).toEqual(OK);
+
+        expect(await brokerLists(port, hostIdOf(code as RoomCode))).toBe(true);
+        expect(await host.evaluate(() => window.harness.disconnectedPeers)).toEqual([]);
+        expect(await ada.evaluate(() => window.harness.ownDisconnects)).toBe(0);
+        const ben = await seatPlayer(context, code, 'Ben', query);
+        await seatedPeer(host, 'Ben');
+        await host.evaluate(() => window.harness.broadcast({ type: 'syncPing', pingId: 32 }));
+        await expect
+          .poll(() => ben.evaluate(() => window.harness.receivedFromHost), SETTLE)
+          .toEqual([{ type: 'syncPing', pingId: 32 }]);
+      } finally {
+        await broker.stop();
+      }
+    });
+
+    test('registering again after the broker went away fails while it is down and works once it is back', async ({
+      context,
+    }) => {
+      test.setTimeout(LONG_TEST);
+      const port = await freePort();
+      const query = `?port=${port}&timeoutMs=4000`;
+      const code = randomCode();
+      let broker: Broker | undefined = await startBroker(port);
+      try {
+        const host = await openParticipant(context, query);
+        expect(await tryHost(host, code, newBrokerToken())).toEqual(OK);
+        const ada = await seatPlayer(context, code, 'Ada', query);
+        await seatedPeer(host, 'Ada');
+
+        await broker.stop();
+        broker = undefined;
+        expect(await host.evaluate(() => window.harness.reregister())).toEqual({
+          success: false,
+          error: 'brokerUnreachable',
+        });
+
+        broker = await startBroker(port);
+        expect(await host.evaluate(() => window.harness.reregister())).toEqual(OK);
+        await expect.poll(() => brokerLists(port, hostIdOf(code as RoomCode)), SETTLE).toBe(true);
+        expect(await ada.evaluate(() => window.harness.ownDisconnects)).toBe(0);
+      } finally {
+        await broker?.stop();
+      }
+    });
+
+    test('registering again reports codeTaken when another host took the code meanwhile', async ({
+      context,
+    }) => {
+      test.setTimeout(LONG_TEST);
+      const port = await freePort();
+      const query = `?port=${port}&timeoutMs=4000`;
+      const code = randomCode();
+      let broker: Broker | undefined = await startBroker(port);
+      try {
+        const host = await openParticipant(context, query);
+        expect(await tryHost(host, code, newBrokerToken())).toEqual(OK);
+        await broker.stop();
+        broker = await startBroker(port);
+        const thief = await openParticipant(context, query);
+        expect(await tryHost(thief, code, newBrokerToken())).toEqual(OK);
+
+        expect(await host.evaluate(() => window.harness.reregister())).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      } finally {
+        await broker?.stop();
+      }
+    });
+
+    test('registering again after close reports connectionFailed', async ({ context }) => {
+      const host = await openParticipant(context);
+      expect(await tryHost(host, randomCode(), newBrokerToken())).toEqual(OK);
+      await host.evaluate(() => {
+        window.harness.close();
+      });
+
+      expect(await host.evaluate(() => window.harness.reregister())).toEqual({
+        success: false,
+        error: 'connectionFailed',
+      });
+    });
   });
 
   test('an unsubscribed handler is not called on either side', async ({ context }) => {

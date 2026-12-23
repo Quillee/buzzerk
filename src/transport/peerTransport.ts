@@ -6,8 +6,10 @@ import {
   type PlayerMessage,
 } from '../domain/protocol';
 import { err, ok, type Result } from '../domain/result';
+import { isToken } from '../domain/tokens';
 import {
   LAST_MESSAGE_TIMEOUT_MS,
+  type HostOptions,
   type HostTransport,
   type PlayerTransport,
   type Transport,
@@ -22,6 +24,8 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const RECONNECT_DELAY_MS = 2_000;
 const MAX_CONNECTIONS = 24;
 const SILENT_PEER_SETTLE_MS = 50;
+const REGISTRATION_ATTEMPT_MS = 1_500;
+const REGISTRATION_RETRY_PAUSE_MS = 100;
 const PLAYER_ID_PREFIX = 'buzzerk-player-';
 
 type Emitter<Args extends readonly unknown[]> = {
@@ -84,6 +88,46 @@ function destroyQuietly(peer: Peer): void {
   }
 }
 
+type Stalled = 'stalled';
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+// A broker that still holds this ID for the same token accepts the new socket but sends no
+// 'open', so an attempt that stays silent is not a failure yet; closing it frees the ID.
+function registerOnce(
+  peer: Peer,
+  attemptMs: number,
+): Promise<Result<void, TransportError | Stalled>> {
+  return new Promise((resolve) => {
+    const finish = (result: Result<void, TransportError | Stalled>): void => {
+      clearTimeout(timer);
+      peer.off('open', onOpen);
+      peer.off('error', onError);
+      resolve(result);
+    };
+    const onOpen = (): void => {
+      finish(ok(undefined));
+    };
+    const onError = (error: { readonly type: string }): void => {
+      if (error.type === 'webrtc' || error.type === 'peer-unavailable') return;
+      finish(err(toTransportError(error.type)));
+    };
+    const timer = setTimeout(() => {
+      finish(err('stalled'));
+    }, attemptMs);
+    peer.on('open', onOpen);
+    peer.on('error', onError);
+    try {
+      peer.reconnect();
+    } catch {
+      finish(err('connectionFailed'));
+    }
+  });
+}
+
 function closeSafely(candidate: Untrusted): void {
   if (typeof candidate.close !== 'function') return;
   try {
@@ -130,6 +174,7 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
   const connected = createEmitter<[PeerId]>();
   const disconnected = createEmitter<[PeerId]>();
   let closed = false;
+  let registering: Promise<Result<void, TransportError>> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
   const release = (connection: DataConnection): void => {
@@ -237,14 +282,45 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
     onIncoming(connection);
   });
 
-  peer.on('disconnected', () => {
-    if (closed || peer.destroyed) return;
+  const registerAgain = async (): Promise<Result<void, TransportError>> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (closed || peer.destroyed) return err('connectionFailed');
+      if (!peer.disconnected) peer.disconnect();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return err('brokerUnreachable');
+      const attempt = await registerOnce(peer, Math.min(REGISTRATION_ATTEMPT_MS, remaining));
+      if (attempt.success) return attempt;
+      if (attempt.error !== 'stalled') return err(attempt.error);
+      await pause(REGISTRATION_RETRY_PAUSE_MS);
+    }
+  };
+
+  const scheduleReconnect = (): void => {
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
       if (closed || peer.destroyed || !peer.disconnected) return;
-      peer.reconnect();
+      void reregister();
     }, RECONNECT_DELAY_MS);
+  };
+
+  const reregister = (): Promise<Result<void, TransportError>> => {
+    if (registering !== undefined) return registering;
+    clearTimeout(reconnectTimer);
+    const attempt = registerAgain().then((result) => {
+      registering = undefined;
+      const lost = !result.success && result.error !== 'codeTaken';
+      if (lost && !closed && !peer.destroyed && peer.disconnected) scheduleReconnect();
+      return result;
+    });
+    registering = attempt;
+    return attempt;
+  };
+
+  peer.on('disconnected', () => {
+    if (closed || peer.destroyed || registering !== undefined) return;
+    scheduleReconnect();
   });
 
   return {
@@ -263,6 +339,7 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
         if (connection.open) connection.send(message);
       }
     },
+    reregister,
     onMessage: messages.subscribe,
     onPeerConnected: connected.subscribe,
     onPeerDisconnected: disconnected.subscribe,
@@ -289,11 +366,12 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
   };
 }
 
-function openHost(
+function attemptHost(
   code: RoomCode,
   options: PeerOptions,
   timeoutMs: number,
-): Promise<Result<HostTransport, TransportError>> {
+  attemptMs: number,
+): Promise<Result<HostTransport, TransportError | Stalled>> {
   return new Promise((resolve) => {
     const peer = tryCreate(() => new Peer(hostPeerId(code), options));
     if (peer === undefined) {
@@ -302,7 +380,7 @@ function openHost(
     }
     const room = createHostRoom(peer, timeoutMs);
     let settled = false;
-    const fail = (error: TransportError): void => {
+    const fail = (error: TransportError | Stalled): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -310,8 +388,8 @@ function openHost(
       resolve(err(error));
     };
     const timer = setTimeout(() => {
-      fail('brokerUnreachable');
-    }, timeoutMs);
+      fail('stalled');
+    }, attemptMs);
     peer.on('error', (error) => {
       fail(toTransportError(error.type));
     });
@@ -322,6 +400,35 @@ function openHost(
       resolve(ok(room));
     });
   });
+}
+
+async function openHost(
+  code: RoomCode,
+  options: PeerOptions,
+  timeoutMs: number,
+  hostOptions: HostOptions | undefined,
+): Promise<Result<HostTransport, TransportError>> {
+  const token = hostOptions?.brokerToken;
+  if (token === undefined) {
+    const result = await attemptHost(code, options, timeoutMs, timeoutMs);
+    if (result.success) return result;
+    return err(result.error === 'stalled' ? 'brokerUnreachable' : result.error);
+  }
+  if (!isToken(token)) return err('connectionFailed');
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return err('brokerUnreachable');
+    const result = await attemptHost(
+      code,
+      { ...options, token },
+      timeoutMs,
+      Math.min(REGISTRATION_ATTEMPT_MS, remaining),
+    );
+    if (result.success) return result;
+    if (result.error !== 'stalled') return err(result.error);
+    await pause(REGISTRATION_RETRY_PAUSE_MS);
+  }
 }
 
 function openPlayer(
@@ -425,7 +532,7 @@ function openPlayer(
 export function createPeerTransport(config: PeerTransportConfig): Transport {
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return {
-    host: (code) => openHost(code, toPeerOptions(config), timeoutMs),
+    host: (code, hostOptions) => openHost(code, toPeerOptions(config), timeoutMs, hostOptions),
     join: (code) => openPlayer(code, toPeerOptions(config), timeoutMs),
   };
 }

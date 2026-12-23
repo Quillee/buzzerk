@@ -509,4 +509,404 @@ describe('createFakeNetwork', () => {
       expect(second).toHaveBeenCalledWith('peer-2', JOIN);
     });
   });
+
+  describe('recovery controls', () => {
+    const TOKEN = 'A'.repeat(43);
+    const OTHER_TOKEN = 'B'.repeat(43);
+    const HOST_ID = 'host-device';
+
+    async function hostWithToken(token: string | null = TOKEN): Promise<HostTransport> {
+      const options = token === null ? undefined : { brokerToken: token };
+      return expectOk(await network.createTransport({ peerId: HOST_ID }).host(CODE, options));
+    }
+
+    async function joinAs(peerId: string): Promise<PlayerTransport> {
+      return expectOk(await network.createTransport({ peerId }).join(CODE));
+    }
+
+    function listen(host: HostTransport): {
+      readonly messages: PlayerMessage[];
+      readonly connected: string[];
+      readonly disconnected: string[];
+    } {
+      const messages: PlayerMessage[] = [];
+      const connected: string[] = [];
+      const disconnected: string[] = [];
+      host.onMessage((_peer, message) => {
+        messages.push(message);
+      });
+      host.onPeerConnected((peer) => {
+        connected.push(peer);
+      });
+      host.onPeerDisconnected((peer) => {
+        disconnected.push(peer);
+      });
+      return { messages, connected, disconnected };
+    }
+
+    function listenPlayer(player: PlayerTransport): {
+      readonly messages: HostMessage[];
+      readonly ended: number[];
+    } {
+      const messages: HostMessage[] = [];
+      const ended: number[] = [];
+      player.onMessage((message) => {
+        messages.push(message);
+      });
+      player.onDisconnected(() => {
+        ended.push(1);
+      });
+      return { messages, ended };
+    }
+
+    describe('dropLink and restoreLink', () => {
+      it('loses messages in both directions without telling either side', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        const hears = listenPlayer(player);
+        await vi.advanceTimersByTimeAsync(0);
+
+        network.dropLink('ann');
+        player.send(JOIN);
+        host.send('ann' as PeerId, PING);
+        host.broadcast(PING_TWO);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(heard.messages).toEqual([]);
+        expect(hears.messages).toEqual([]);
+        expect(heard.disconnected).toEqual([]);
+        expect(hears.ended).toEqual([]);
+      });
+
+      it('loses a message that was still on its way when the link dropped', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        await vi.advanceTimersByTimeAsync(0);
+        network.setDelay('ann', 100);
+
+        player.send(JOIN);
+        await vi.advanceTimersByTimeAsync(50);
+        network.dropLink('ann');
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(heard.messages).toEqual([]);
+      });
+
+      it('brings the same connection back on restoreLink, without replaying what was lost', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        const hears = listenPlayer(player);
+        await vi.advanceTimersByTimeAsync(0);
+        network.dropLink('ann');
+        player.send(JOIN);
+        host.send('ann' as PeerId, PING);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        network.restoreLink('ann');
+        player.send({ type: 'join', name: 'Back' });
+        host.send('ann' as PeerId, PING_TWO);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(heard.messages).toEqual([{ type: 'join', name: 'Back' }]);
+        expect(hears.messages).toEqual([PING_TWO]);
+        expect(heard.connected).toEqual(['ann']);
+        expect(heard.disconnected).toEqual([]);
+        expect(hears.ended).toEqual([]);
+      });
+
+      it('cuts every player of a host when the host device link drops', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const ann = await joinAs('ann');
+        const ben = await joinAs('ben');
+        const annHears = listenPlayer(ann);
+        const benHears = listenPlayer(ben);
+        await vi.advanceTimersByTimeAsync(0);
+
+        network.dropLink(HOST_ID);
+        ann.send(JOIN);
+        host.broadcast(PING);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(heard.messages).toEqual([]);
+        expect(annHears.messages).toEqual([]);
+        expect(benHears.messages).toEqual([]);
+
+        network.restoreLink(HOST_ID);
+        host.broadcast(PING_TWO);
+        ben.send(JOIN);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(annHears.messages).toEqual([PING_TWO]);
+        expect(benHears.messages).toEqual([PING_TWO]);
+        expect(heard.messages).toEqual([JOIN]);
+      });
+
+      it('still lets the host end a silent connection and hear about it itself', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        const hears = listenPlayer(player);
+        await vi.advanceTimersByTimeAsync(0);
+        network.dropLink('ann');
+
+        host.disconnect('ann' as PeerId);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(heard.disconnected).toEqual(['ann']);
+        expect(hears.ended).toEqual([]);
+      });
+
+      it('lets a player on a dropped link close without the host noticing', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        await vi.advanceTimersByTimeAsync(0);
+        network.dropLink('ann');
+
+        player.close();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(heard.disconnected).toEqual([]);
+      });
+    });
+
+    describe('crash', () => {
+      it('silences a crashed player for good without telling the host', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        const hears = listenPlayer(player);
+        await vi.advanceTimersByTimeAsync(0);
+
+        network.crash('ann');
+        player.send(JOIN);
+        host.send('ann' as PeerId, PING);
+        await vi.advanceTimersByTimeAsync(60_000);
+        network.restoreLink('ann');
+        player.send(JOIN);
+        host.send('ann' as PeerId, PING);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(heard.messages).toEqual([]);
+        expect(heard.disconnected).toEqual([]);
+        expect(hears.messages).toEqual([]);
+        expect(hears.ended).toEqual([]);
+      });
+
+      it('lets the host drop the stale connection of a crashed player', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        await joinAs('ann');
+        await vi.advanceTimersByTimeAsync(0);
+        network.crash('ann');
+
+        host.disconnect('ann' as PeerId);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(heard.disconnected).toEqual(['ann']);
+      });
+
+      it('lets the same device join again after a player crash', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        await joinAs('ann');
+        await vi.advanceTimersByTimeAsync(0);
+        network.crash('ann');
+
+        const fresh = await joinAs('ann-reloaded');
+        fresh.send(JOIN);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(heard.connected).toEqual(['ann', 'ann-reloaded']);
+        expect(heard.messages).toEqual([JOIN]);
+      });
+
+      it('silences a crashed host towards every player and keeps its code held', async () => {
+        const host = await hostWithToken();
+        const ann = await joinAs('ann');
+        const annHears = listenPlayer(ann);
+        const heard = listen(host);
+        await vi.advanceTimersByTimeAsync(0);
+
+        network.crash(HOST_ID);
+        ann.send(JOIN);
+        host.broadcast(PING);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(heard.messages).toEqual([]);
+        expect(annHears.messages).toEqual([]);
+        expect(annHears.ended).toEqual([]);
+        expect(await network.createTransport().host(CODE)).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      });
+
+      it('does not free the code when a crashed host is closed', async () => {
+        const host = await hostWithToken();
+        network.crash(HOST_ID);
+
+        host.close();
+
+        expect(await network.createTransport().host(CODE, { brokerToken: OTHER_TOKEN })).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      });
+
+      it('refuses a join to a crashed host with connectionFailed', async () => {
+        await hostWithToken();
+        network.crash(HOST_ID);
+
+        expect(await network.createTransport().join(CODE)).toEqual({
+          success: false,
+          error: 'connectionFailed',
+        });
+      });
+
+      it('lets the same token take the code back after a crash', async () => {
+        const crashed = await hostWithToken();
+        const old = await joinAs('ann');
+        const oldHears = listenPlayer(old);
+        await vi.advanceTimersByTimeAsync(0);
+        network.crash(HOST_ID);
+
+        const reborn = expectOk(
+          await network.createTransport({ peerId: 'host-reloaded' }).host(CODE, {
+            brokerToken: TOKEN,
+          }),
+        );
+        const heard = listen(reborn);
+        const ben = await joinAs('ben');
+        ben.send(JOIN);
+        await vi.advanceTimersByTimeAsync(0);
+        crashed.broadcast(PING);
+        reborn.broadcast(PING_TWO);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(heard.connected).toEqual(['ben']);
+        expect(heard.messages).toEqual([JOIN]);
+        expect(oldHears.messages).toEqual([]);
+        expect(oldHears.ended).toEqual([]);
+      });
+
+      it('refuses a different token on a crashed code', async () => {
+        await hostWithToken();
+        network.crash(HOST_ID);
+
+        expect(await network.createTransport().host(CODE, { brokerToken: OTHER_TOKEN })).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      });
+
+      it('refuses the same token while the first host is alive and well', async () => {
+        await hostWithToken();
+
+        expect(await network.createTransport().host(CODE, { brokerToken: TOKEN })).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      });
+
+      it('never lets a host that sent no token be reclaimed', async () => {
+        await hostWithToken(null);
+        network.crash(HOST_ID);
+
+        expect(await network.createTransport().host(CODE, { brokerToken: TOKEN })).toEqual({
+          success: false,
+          error: 'codeTaken',
+        });
+      });
+
+      it('lets the same token take back a code whose host lost its link', async () => {
+        await hostWithToken();
+        network.dropLink(HOST_ID);
+
+        const reborn = await network.createTransport().host(CODE, { brokerToken: TOKEN });
+
+        expect(reborn.success).toBe(true);
+      });
+    });
+
+    describe('reregister', () => {
+      it('succeeds for a healthy host and keeps its players', async () => {
+        const host = await hostWithToken();
+        const heard = listen(host);
+        const player = await joinAs('ann');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await host.reregister()).toEqual({ success: true, data: undefined });
+        player.send(JOIN);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(heard.messages).toEqual([JOIN]);
+        expect(heard.disconnected).toEqual([]);
+      });
+
+      it('reports brokerUnreachable while the host link is down, then succeeds once restored', async () => {
+        const host = await hostWithToken();
+        network.dropLink(HOST_ID);
+
+        expect(await host.reregister()).toEqual({ success: false, error: 'brokerUnreachable' });
+
+        network.restoreLink(HOST_ID);
+        expect(await host.reregister()).toEqual({ success: true, data: undefined });
+      });
+
+      it('reports brokerUnreachable while the broker is offline, then succeeds online', async () => {
+        const host = await hostWithToken();
+        network.goOffline();
+
+        expect(await host.reregister()).toEqual({ success: false, error: 'brokerUnreachable' });
+
+        network.goOnline();
+        expect(await host.reregister()).toEqual({ success: true, data: undefined });
+      });
+
+      it('reports codeTaken once another host holds the code', async () => {
+        const host = await hostWithToken();
+        network.dropLink(HOST_ID);
+        expect(
+          (await network.createTransport().host(CODE, { brokerToken: OTHER_TOKEN })).success,
+        ).toBe(false);
+        const taker = await network.createTransport().host(CODE, { brokerToken: TOKEN });
+        expect(taker.success).toBe(true);
+        network.restoreLink(HOST_ID);
+
+        expect(await host.reregister()).toEqual({ success: false, error: 'codeTaken' });
+      });
+
+      it('reports connectionFailed after a crash and after close', async () => {
+        const crashed = await hostWithToken();
+        network.crash(HOST_ID);
+        expect(await crashed.reregister()).toEqual({ success: false, error: 'connectionFailed' });
+
+        const second = await network.createTransport().host(CODE, { brokerToken: TOKEN });
+        expect(second.success).toBe(true);
+        if (!second.success) return;
+        second.data.close();
+        expect(await second.data.reregister()).toEqual({
+          success: false,
+          error: 'connectionFailed',
+        });
+      });
+    });
+
+    describe('goOnline', () => {
+      it('lets hosting and joining work again', async () => {
+        const host = await hostWithToken();
+        network.goOffline();
+        expect((await network.createTransport().join(CODE)).success).toBe(false);
+
+        network.goOnline();
+
+        expect((await network.createTransport().join(CODE)).success).toBe(true);
+        host.close();
+        expect((await network.createTransport().host(CODE)).success).toBe(true);
+      });
+    });
+  });
 });

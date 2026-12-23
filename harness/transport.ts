@@ -26,7 +26,8 @@ type RawSlot = {
 };
 
 export type HarnessApi = {
-  readonly host: (code: string, greet?: boolean) => Promise<Outcome>;
+  readonly host: (code: string, greet?: boolean, brokerToken?: string) => Promise<Outcome>;
+  readonly reregister: () => Promise<Outcome>;
   readonly join: (code: string) => Promise<Outcome>;
   readonly sendToPeer: (peer: string, message: HostMessage) => void;
   readonly disconnectPeer: (peer: string) => void;
@@ -98,8 +99,11 @@ const countStale = (): void => {
   staleCalls += 1;
 };
 
-async function host(code: string, greet = false): Promise<Outcome> {
-  const result = await createPeerTransport(config()).host(code as RoomCode);
+async function host(code: string, greet = false, brokerToken?: string): Promise<Outcome> {
+  const result = await createPeerTransport(config()).host(
+    code as RoomCode,
+    brokerToken === undefined ? undefined : { brokerToken },
+  );
   if (!result.success) return result;
   const transport = result.data;
   hostTransport = transport;
@@ -114,6 +118,12 @@ async function host(code: string, greet = false): Promise<Outcome> {
     disconnectedPeers.push(peer);
   });
   return { success: true };
+}
+
+async function reregister(): Promise<Outcome> {
+  if (hostTransport === undefined) throw new Error('harness has no host to register again');
+  const result = await hostTransport.reregister();
+  return result.success ? { success: true } : result;
 }
 
 async function join(code: string): Promise<Outcome> {
@@ -206,6 +216,7 @@ function subscribeThenDrop(role: 'host' | 'player'): void {
 
 window.harness = {
   host,
+  reregister,
   join,
   sendToPeer: (peer, message) => {
     hostTransport?.send(peer as PeerId, message);

@@ -269,6 +269,7 @@ function scriptedHost(dropsPeerOn = isLockedSnapshotToA): ScriptedHost {
     close: () => {
       ended.push('close');
     },
+    reregister: () => Promise.resolve(ok(undefined)),
     closeAfter: (lastMessage) => {
       ended.push(lastMessage.type);
     },

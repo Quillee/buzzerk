@@ -7,6 +7,7 @@ import {
 import { err, ok } from '../domain/result';
 import {
   LAST_MESSAGE_TIMEOUT_MS,
+  type HostOptions,
   type HostTransport,
   type PlayerTransport,
   type Transport,
@@ -23,6 +24,12 @@ export type FakeNetwork = {
   }) => Transport;
   readonly setDelay: (peerId: string, delay: LinkDelay) => void;
   readonly goOffline: () => void;
+  readonly goOnline: () => void;
+  // Cuts a device's connections without telling either side; what is sent meanwhile is lost.
+  readonly dropLink: (peerId: string) => void;
+  readonly restoreLink: (peerId: string) => void;
+  // The device stops without a clean close and never speaks again. A crashed host keeps its code.
+  readonly crash: (peerId: string) => void;
 };
 
 type Direction = 'toHost' | 'toPlayer';
@@ -36,7 +43,12 @@ type Emitter<Args extends readonly unknown[]> = {
 
 type Hosting = {
   readonly code: RoomCode;
+  readonly hostId: string;
+  readonly brokerToken: string | undefined;
   closed: boolean;
+  displaced: boolean;
+  severed: boolean;
+  crashed: boolean;
   readonly messages: Emitter<[PeerId, PlayerMessage]>;
   readonly connected: Emitter<[PeerId]>;
   readonly disconnected: Emitter<[PeerId]>;
@@ -52,6 +64,8 @@ type Connection = {
   alive: boolean;
   droppedByHost: boolean;
   cutOff: boolean;
+  severed: boolean;
+  crashed: boolean;
 };
 
 function createEmitter<Args extends readonly unknown[]>(): Emitter<Args> {
@@ -102,19 +116,23 @@ function schedule(link: Link, direction: Direction, deliver: () => void): void {
   setTimeout(deliver, at - Date.now());
 }
 
+const isCut = (connection: Connection): boolean => connection.severed || connection.hosting.severed;
+
 function sendToPlayer(connection: Connection, message: HostMessage): void {
+  if (isCut(connection)) return;
   const wire = JSON.stringify(message);
   schedule(connection.link, 'toPlayer', () => {
-    if (connection.cutOff) return;
+    if (connection.cutOff || isCut(connection)) return;
     const parsed = parseHostMessage(JSON.parse(wire));
     if (parsed.success) connection.messages.emit(parsed.data);
   });
 }
 
 function sendToHost(connection: Connection, message: PlayerMessage): void {
+  if (isCut(connection)) return;
   const wire = JSON.stringify(message);
   schedule(connection.link, 'toHost', () => {
-    if (connection.droppedByHost) return;
+    if (connection.droppedByHost || isCut(connection)) return;
     const parsed = parsePlayerMessage(JSON.parse(wire));
     if (parsed.success) connection.hosting.messages.emit(connection.peerId, parsed.data);
   });
@@ -125,10 +143,12 @@ function endByPlayer(connection: Connection): void {
   connection.ended.close();
   if (!connection.alive) return;
   connection.alive = false;
+  if (isCut(connection)) return;
   if (connection.hosting.connections.get(connection.peerId) === connection) {
     connection.hosting.connections.delete(connection.peerId);
   }
   schedule(connection.link, 'toHost', () => {
+    if (isCut(connection)) return;
     connection.hosting.disconnected.emit(connection.peerId);
   });
 }
@@ -136,6 +156,7 @@ function endByPlayer(connection: Connection): void {
 function endByHost(connection: Connection): void {
   connection.alive = false;
   schedule(connection.link, 'toPlayer', () => {
+    if (isCut(connection)) return;
     connection.messages.close();
     connection.ended.emit();
     connection.ended.close();
@@ -158,9 +179,25 @@ function endAfterMessage(connection: Connection, message: HostMessage): void {
   endByHost(connection);
 }
 
-function createHostTransport(hosting: Hosting, rooms: Map<RoomCode, Hosting>): HostTransport {
+const isDead = (hosting: Hosting): boolean => hosting.crashed || hosting.severed;
+
+function displace(hosting: Hosting): void {
+  hosting.closed = true;
+  hosting.displaced = true;
+  for (const connection of hosting.connections.values()) connection.severed = true;
+  hosting.connections.clear();
+  hosting.messages.close();
+  hosting.connected.close();
+  hosting.disconnected.close();
+}
+
+function createHostTransport(
+  hosting: Hosting,
+  rooms: Map<RoomCode, Hosting>,
+  isOffline: () => boolean,
+): HostTransport {
   const shutDown = (endConnection: (connection: Connection) => void) => {
-    if (hosting.closed) return;
+    if (hosting.closed || hosting.crashed) return;
     hosting.closed = true;
     if (rooms.get(hosting.code) === hosting) rooms.delete(hosting.code);
     for (const connection of hosting.connections.values()) endConnection(connection);
@@ -171,10 +208,12 @@ function createHostTransport(hosting: Hosting, rooms: Map<RoomCode, Hosting>): H
   };
   return {
     send(peer, message) {
+      if (hosting.crashed) return;
       const connection = hosting.connections.get(peer);
       if (connection) sendToPlayer(connection, message);
     },
     disconnect(peer) {
+      if (hosting.crashed) return;
       const connection = hosting.connections.get(peer);
       if (!connection) return;
       hosting.connections.delete(peer);
@@ -185,6 +224,7 @@ function createHostTransport(hosting: Hosting, rooms: Map<RoomCode, Hosting>): H
       });
     },
     broadcast(message) {
+      if (hosting.crashed) return;
       for (const connection of hosting.connections.values()) sendToPlayer(connection, message);
     },
     onMessage: (handler) => hosting.messages.subscribe(handler),
@@ -197,6 +237,13 @@ function createHostTransport(hosting: Hosting, rooms: Map<RoomCode, Hosting>): H
       shutDown((connection) => {
         endAfterMessage(connection, lastMessage);
       });
+    },
+    reregister: async () => {
+      if (hosting.crashed) return err('connectionFailed');
+      if (hosting.displaced) return err('codeTaken');
+      if (hosting.closed) return err('connectionFailed');
+      if (isOffline() || hosting.severed) return err('brokerUnreachable');
+      return ok(undefined);
     },
   };
 }
@@ -217,8 +264,16 @@ function createPlayerTransport(connection: Connection): PlayerTransport {
 export function createFakeNetwork(): FakeNetwork {
   const rooms = new Map<RoomCode, Hosting>();
   const links = new Map<string, Link>();
+  const playerConnections = new Map<string, Set<Connection>>();
   let offline = false;
   let deviceCount = 0;
+
+  const eachConnectionOf = (peerId: string, visit: (connection: Connection) => void): void => {
+    for (const connection of playerConnections.get(peerId) ?? []) visit(connection);
+  };
+  const eachHostingOf = (peerId: string, visit: (hosting: Hosting) => void): void => {
+    for (const hosting of rooms.values()) if (hosting.hostId === peerId) visit(hosting);
+  };
 
   const linkFor = (peerId: string): Link => {
     const existing = links.get(peerId);
@@ -237,24 +292,37 @@ export function createFakeNetwork(): FakeNetwork {
       let current: Connection | undefined;
 
       return {
-        host: async (code) => {
+        host: async (code, hostOptions?: HostOptions) => {
           if (offline) return err('brokerUnreachable');
-          if (rooms.has(code)) return err('codeTaken');
+          const brokerToken = hostOptions?.brokerToken;
+          const existing = rooms.get(code);
+          if (existing) {
+            const reclaimable =
+              isDead(existing) && brokerToken !== undefined && existing.brokerToken === brokerToken;
+            if (!reclaimable) return err('codeTaken');
+            displace(existing);
+          }
           const hosting: Hosting = {
             code,
+            hostId: peerId,
+            brokerToken,
             closed: false,
+            displaced: false,
+            severed: false,
+            crashed: false,
             messages: createEmitter(),
             connected: createEmitter(),
             disconnected: createEmitter(),
             connections: new Map(),
           };
           rooms.set(code, hosting);
-          return ok(createHostTransport(hosting, rooms));
+          return ok(createHostTransport(hosting, rooms, () => offline));
         },
         join: async (code) => {
           if (offline) return err('brokerUnreachable');
           const hosting = rooms.get(code);
           if (!hosting) return err('roomNotFound');
+          if (isDead(hosting)) return err('connectionFailed');
           if (current) endByPlayer(current);
           const connection: Connection = {
             peerId,
@@ -265,8 +333,13 @@ export function createFakeNetwork(): FakeNetwork {
             alive: true,
             droppedByHost: false,
             cutOff: false,
+            severed: false,
+            crashed: false,
           };
           current = connection;
+          const own = playerConnections.get(peerId) ?? new Set<Connection>();
+          own.add(connection);
+          playerConnections.set(peerId, own);
           hosting.connections.set(peerId, connection);
           schedule(link, 'toHost', () => {
             hosting.connected.emit(peerId);
@@ -280,6 +353,35 @@ export function createFakeNetwork(): FakeNetwork {
     },
     goOffline() {
       offline = true;
+    },
+    goOnline() {
+      offline = false;
+    },
+    dropLink(peerId) {
+      eachConnectionOf(peerId, (connection) => {
+        connection.severed = true;
+      });
+      eachHostingOf(peerId, (hosting) => {
+        hosting.severed = true;
+      });
+    },
+    restoreLink(peerId) {
+      eachConnectionOf(peerId, (connection) => {
+        if (!connection.crashed) connection.severed = false;
+      });
+      eachHostingOf(peerId, (hosting) => {
+        if (!hosting.crashed) hosting.severed = false;
+      });
+    },
+    crash(peerId) {
+      eachConnectionOf(peerId, (connection) => {
+        connection.crashed = true;
+        connection.severed = true;
+      });
+      eachHostingOf(peerId, (hosting) => {
+        hosting.crashed = true;
+        hosting.severed = true;
+      });
     },
   };
 }
