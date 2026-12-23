@@ -90,6 +90,14 @@ describe('browser room lock over navigator.locks', () => {
     expect(await lock.isHeld(code)).toEqual({ success: true, data: false });
   });
 
+  it('reports a lock held for one room as not held for another', async () => {
+    const locks = fakeNavigatorLocks();
+    const lock = createBrowserRoomLock(() => locks);
+    await lock.acquire(code);
+    expect(await lock.isHeld(other)).toEqual({ success: true, data: false });
+    expect((await lock.acquire(other)).success).toBe(true);
+  });
+
   it('reports unavailable when navigator.locks is missing', async () => {
     const lock = createBrowserRoomLock(() => undefined);
     expect(await lock.acquire(code)).toEqual({ success: false, error: 'unavailable' });

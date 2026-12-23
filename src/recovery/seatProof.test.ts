@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isToken } from '../domain/tokens';
 import { err, ok } from '../domain/result';
 import { createBrowserCrypto, createBrowserRandom } from './browserPorts';
@@ -138,5 +138,88 @@ describe('failing crypto fails closed', () => {
 
   it('treats a malformed hmac output as not proven even if it equals the proof', async () => {
     expect(await verifyProof(shortCrypto, secret, challenge, 'short')).toBe(false);
+  });
+});
+
+describe('generateToken output', () => {
+  const counting = (length: number) =>
+    ok(Uint8Array.from({ length }, (_unused, index) => index + 1));
+
+  it('encodes known bytes as exactly 43 base64url characters', () => {
+    expect(generateToken(counting)).toEqual(ok('AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA'));
+  });
+
+  it('asks for 32 bytes and rejects a source that returns fewer or more', () => {
+    const asked: number[] = [];
+    generateToken((length) => {
+      asked.push(length);
+      return counting(length);
+    });
+    expect(asked).toEqual([32]);
+    expect(generateToken(() => counting(31))).toEqual(err('randomUnavailable'));
+    expect(generateToken(() => counting(33))).toEqual(err('randomUnavailable'));
+    expect(generateToken(() => counting(0))).toEqual(err('randomUnavailable'));
+  });
+});
+
+describe('computeProof output shape', () => {
+  const returning = (value: string): ProofCrypto => ({ hmac: () => Promise.resolve(ok(value)) });
+
+  it('accepts a well-formed 43 character output', async () => {
+    expect(await computeProof(returning('x'.repeat(43)), secret, challenge)).toEqual(
+      ok('x'.repeat(43)),
+    );
+  });
+
+  it.each(['', 'x'.repeat(42), 'x'.repeat(44), `${'x'.repeat(42)}+`, `${'x'.repeat(42)}=`])(
+    'rejects the output %j',
+    async (value) => {
+      expect(await computeProof(returning(value), secret, challenge)).toEqual(
+        err('cryptoUnavailable'),
+      );
+    },
+  );
+});
+
+describe('browser sources that are missing or failing', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns an error, not a token, when getRandomValues throws', () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: () => {
+        throw new Error('no entropy');
+      },
+    });
+    expect(generateToken(createBrowserRandom())).toEqual(err('randomUnavailable'));
+  });
+
+  it('returns an error when crypto is missing', () => {
+    vi.stubGlobal('crypto', undefined);
+    expect(generateToken(createBrowserRandom())).toEqual(err('randomUnavailable'));
+  });
+
+  it('is not proven when crypto is missing', async () => {
+    vi.stubGlobal('crypto', undefined);
+    expect(await computeProof(createBrowserCrypto(), secret, challenge)).toEqual(
+      err('cryptoUnavailable'),
+    );
+    expect(await verifyProof(createBrowserCrypto(), secret, challenge, KNOWN_PROOF)).toBe(false);
+  });
+
+  it('is not proven when subtle is missing or signing fails', async () => {
+    vi.stubGlobal('crypto', {});
+    expect(await verifyProof(createBrowserCrypto(), secret, challenge, KNOWN_PROOF)).toBe(false);
+    vi.stubGlobal('crypto', {
+      subtle: {
+        importKey: () => Promise.resolve({}),
+        sign: () => Promise.reject(new Error('fail')),
+      },
+    });
+    expect(await computeProof(createBrowserCrypto(), secret, challenge)).toEqual(
+      err('cryptoUnavailable'),
+    );
+    expect(await verifyProof(createBrowserCrypto(), secret, challenge, KNOWN_PROOF)).toBe(false);
   });
 });

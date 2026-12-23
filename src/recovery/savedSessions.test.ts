@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { err, ok } from '../domain/result';
 import type { PlayerId, RoomCode, RoomState } from '../domain/types';
 import { createBrowserStore } from './browserPorts';
-import { createMemoryStore } from './fakePorts';
+import { createMemoryStore, type MemoryStore } from './fakePorts';
 import {
   HOST_ROOM_KEY,
   PLAYER_SEAT_KEY,
   SAVE_VERSION,
   SAVE_MAX_AGE_MS,
   createHostRoomSave,
-  createPlayerSeatSave,
+  createPlayerSeats,
   createTabMarker,
 } from './savedSessions';
 
@@ -46,7 +46,6 @@ function setup(now = NOW) {
     store,
     clock,
     host: createHostRoomSave({ store, clock: read }),
-    seat: createPlayerSeatSave({ store, clock: read }),
   };
 }
 
@@ -194,12 +193,27 @@ describe('host room save', () => {
       ['secrets that are not an object', rawHost({ seatSecrets: [] })],
       ['no broker token', rawHost({ brokerToken: undefined })],
       ['a short broker token', rawHost({ brokerToken: 'short' })],
-      ['a timestamp from the future', rawHost({ savedAt: NOW + 10 * 60_000 })],
     ])('%s', (_name, raw) => {
       const { host, store } = setup();
       store.raw.set(HOST_ROOM_KEY, raw);
       expect(host.load()).toEqual(err('corrupt'));
       expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
+    });
+
+    it('keeps a save stamped in the future and reports clock skew', () => {
+      const { host, store } = setup();
+      store.raw.set(HOST_ROOM_KEY, rawHost({ savedAt: NOW + 10 * 60_000 }));
+      expect(host.load()).toEqual(err('clockSkew'));
+      expect(store.raw.has(HOST_ROOM_KEY)).toBe(true);
+    });
+
+    it('loads that save again once the clock catches up', () => {
+      const { host, clock } = setup();
+      host.save(hostInput);
+      clock.now = NOW - 10 * 60_000;
+      expect(host.load()).toEqual(err('clockSkew'));
+      clock.now = NOW;
+      expect(host.load().success).toBe(true);
     });
 
     it('a save from another version', () => {
@@ -231,90 +245,250 @@ describe('host room save', () => {
   });
 });
 
-describe('player seat save', () => {
-  const seatInput = { code, playerId: adaId, name: 'Ada', seatSecret: secret('a') };
+describe('player seats', () => {
+  const ada = { code, playerId: adaId, name: 'Ada', seatSecret: secret('a') };
+  const bo = { code, playerId: boId, name: 'Bo', seatSecret: secret('b') };
+  const cy = {
+    code: 'WXYZ' as RoomCode,
+    playerId: 'p3' as PlayerId,
+    name: 'Cy',
+    seatSecret: secret('c'),
+  };
 
-  it('loads what it saved', () => {
-    const { seat } = setup();
-    expect(seat.save(seatInput)).toEqual(ok(undefined));
-    expect(seat.load()).toEqual(ok({ ...seatInput, savedAt: NOW }));
+  function browser(now = NOW) {
+    const local = createMemoryStore();
+    const clock = { now };
+    const tab = () => {
+      const session = createMemoryStore();
+      return { session, seats: createPlayerSeats({ local, session, clock: () => clock.now }) };
+    };
+    const reopen = (session: MemoryStore) =>
+      createPlayerSeats({ local, session, clock: () => clock.now });
+    return { local, clock, tab, reopen };
+  }
+
+  it('lets two tabs each keep their own seat', () => {
+    const { tab } = browser();
+    const first = tab();
+    const second = tab();
+    first.seats.save(ada);
+    second.seats.save(bo);
+    expect(first.seats.loadMine()).toEqual(ok({ ...ada, savedAt: NOW }));
+    expect(second.seats.loadMine()).toEqual(ok({ ...bo, savedAt: NOW }));
   });
 
-  it('is kept apart from the host save', () => {
-    const { seat, host, store } = setup();
-    seat.save(seatInput);
-    expect(host.load()).toEqual(err('none'));
-    expect(store.raw.has(PLAYER_SEAT_KEY)).toBe(true);
-    expect(HOST_ROOM_KEY).not.toEqual(PLAYER_SEAT_KEY);
+  it('saving B does not change A', () => {
+    const { tab, local } = browser();
+    const first = tab();
+    first.seats.save(ada);
+    const before = first.seats.loadMine();
+    tab().seats.save(bo);
+    expect(first.seats.loadMine()).toEqual(before);
+    expect(String(local.raw.get(PLAYER_SEAT_KEY))).toContain(secret('a'));
   });
 
-  it('replaces an earlier seat when saved again', () => {
-    const { seat } = setup();
-    seat.save(seatInput);
-    seat.save({ ...seatInput, playerId: boId, name: 'Bo', seatSecret: secret('b') });
-    const loaded = seat.load();
-    expect(loaded.success && loaded.data.name).toBe('Bo');
+  it('a refresh of tab A, with the same session storage, gets A', () => {
+    const { tab, reopen } = browser();
+    const first = tab();
+    first.seats.save(ada);
+    tab().seats.save(bo);
+    expect(reopen(first.session).loadMine()).toEqual(ok({ ...ada, savedAt: NOW }));
   });
 
-  it('clear removes the seat', () => {
-    const { seat } = setup();
-    seat.save(seatInput);
-    expect(seat.clear()).toEqual(ok(undefined));
-    expect(seat.load()).toEqual(err('none'));
+  it('a new tab gets no seat of its own but is offered both', () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    tab().seats.save(bo);
+    const fresh = tab();
+    expect(fresh.seats.loadMine()).toEqual(err('none'));
+    expect(fresh.seats.listOffers()).toEqual(
+      ok([
+        { code, playerId: boId, name: 'Bo', savedAt: NOW },
+        { code, playerId: adaId, name: 'Ada', savedAt: NOW },
+      ]),
+    );
   });
 
-  it('refuses to save invalid data', () => {
-    const { seat, store } = setup();
-    expect(seat.save({ ...seatInput, seatSecret: 'short' })).toEqual(err('invalidData'));
-    expect(seat.save({ ...seatInput, name: '' })).toEqual(err('invalidData'));
-    expect(seat.save({ ...seatInput, name: 'x'.repeat(21) })).toEqual(err('invalidData'));
-    expect(seat.save({ ...seatInput, playerId: '' as PlayerId })).toEqual(err('invalidData'));
-    expect(seat.save({ ...seatInput, code: 'abcd' as RoomCode })).toEqual(err('invalidData'));
-    expect(store.raw.has(PLAYER_SEAT_KEY)).toBe(false);
+  it('offers never carry a seat secret', () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    expect(JSON.stringify(tab().seats.listOffers())).not.toContain(secret('a'));
   });
 
-  it('reports storage that fails', () => {
-    const { seat, store } = setup();
-    store.setBroken(true);
-    expect(seat.save(seatInput)).toEqual(err('storageUnavailable'));
-    expect(seat.load()).toEqual(err('storageUnavailable'));
+  it('offers only the seats for the given room code', () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    tab().seats.save(cy);
+    expect(tab().seats.listOffers(cy.code)).toEqual(
+      ok([{ code: cy.code, playerId: cy.playerId, name: 'Cy', savedAt: NOW }]),
+    );
+    expect(tab().seats.listOffers('NONE' as RoomCode)).toEqual(ok([]));
+  });
+
+  it("claiming an offer returns its secret and makes it this tab's seat", () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    const fresh = tab();
+    expect(fresh.seats.claim(code, adaId)).toEqual(ok({ ...ada, savedAt: NOW }));
+    expect(fresh.seats.loadMine()).toEqual(ok({ ...ada, savedAt: NOW }));
+  });
+
+  it('claiming a seat that is not saved fails and sets nothing', () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    const fresh = tab();
+    expect(fresh.seats.claim(code, boId)).toEqual(err('none'));
+    expect(fresh.seats.loadMine()).toEqual(err('none'));
+  });
+
+  it('saving the same room and player again replaces the entry and moves it first', () => {
+    const { tab } = browser();
+    const first = tab();
+    first.seats.save(ada);
+    tab().seats.save(bo);
+    first.seats.save({ ...ada, name: 'Ada2' });
+    const offers = first.seats.listOffers();
+    expect(offers.success && offers.data.map((offer) => offer.name)).toEqual(['Ada2', 'Bo']);
+  });
+
+  it('keeps the same player id in two rooms as two seats', () => {
+    const { tab } = browser();
+    tab().seats.save(ada);
+    tab().seats.save({ ...ada, code: cy.code });
+    const offers = tab().seats.listOffers();
+    expect(offers.success && offers.data).toHaveLength(2);
+  });
+
+  it('the fifth seat evicts the oldest', () => {
+    const { tab } = browser();
+    const tabs = ['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => {
+      const opened = tab();
+      opened.seats.save({ ...ada, playerId: id as PlayerId, name: id });
+      return opened;
+    });
+    const offers = tab().seats.listOffers();
+    expect(offers.success && offers.data.map((offer) => offer.name)).toEqual([
+      'p5',
+      'p4',
+      'p3',
+      'p2',
+    ]);
+    expect(tabs[0]?.seats.loadMine()).toEqual(err('none'));
+    expect(tabs[4]?.seats.loadMine().success).toBe(true);
+  });
+
+  it('one corrupt entry does not lose the others', () => {
+    const { tab, local } = browser();
+    tab().seats.save(ada);
+    tab().seats.save(bo);
+    const stored = JSON.parse(String(local.raw.get(PLAYER_SEAT_KEY)));
+    stored.entries[0].seatSecret = 'short';
+    local.raw.set(PLAYER_SEAT_KEY, JSON.stringify(stored));
+    const offers = tab().seats.listOffers();
+    expect(offers.success && offers.data.map((offer) => offer.name)).toEqual(['Ada']);
+    expect(JSON.parse(String(local.raw.get(PLAYER_SEAT_KEY))).entries).toHaveLength(1);
+  });
+
+  it('an expired entry is dropped and a fresh one kept', () => {
+    const { tab, clock } = browser();
+    tab().seats.save(ada);
+    clock.now = NOW + SAVE_MAX_AGE_MS;
+    tab().seats.save(bo);
+    clock.now = NOW + SAVE_MAX_AGE_MS + 1;
+    const offers = tab().seats.listOffers();
+    expect(offers.success && offers.data.map((offer) => offer.name)).toEqual(['Bo']);
+  });
+
+  it('a seat saved ahead of the clock is kept, reported as clock skew and not offered', () => {
+    const { tab, clock, local } = browser();
+    const first = tab();
+    first.seats.save(ada);
+    clock.now = NOW - 10 * 60_000;
+    expect(first.seats.loadMine()).toEqual(err('clockSkew'));
+    expect(tab().seats.listOffers()).toEqual(ok([]));
+    expect(String(local.raw.get(PLAYER_SEAT_KEY))).toContain(secret('a'));
+    clock.now = NOW;
+    expect(first.seats.loadMine().success).toBe(true);
   });
 
   it.each([
+    ['the old single-seat shape', rawSeat()],
     ['not JSON', 'nope'],
     ['an array', '[]'],
-    ['a bad room code', rawSeat({ code: 'ab' })],
-    ['a lower-case room code', rawSeat({ code: 'abcd' })],
-    ['a missing player id', rawSeat({ playerId: undefined })],
-    ['an empty player id', rawSeat({ playerId: '' })],
-    ['an over-long player id', rawSeat({ playerId: 'x'.repeat(129) })],
-    ['an empty name', rawSeat({ name: '' })],
-    ['an over-long name', rawSeat({ name: 'x'.repeat(21) })],
-    ['a numeric name', rawSeat({ name: 7 })],
-    ['a short secret', rawSeat({ seatSecret: 'short' })],
-    ['a missing secret', rawSeat({ seatSecret: undefined })],
-    ['no timestamp', rawSeat({ savedAt: undefined })],
-    ['no version', rawSeat({ version: undefined })],
-  ])('discards a seat with %s', (_name, raw) => {
-    const { seat, store } = setup();
-    store.raw.set(PLAYER_SEAT_KEY, raw);
-    expect(seat.load()).toEqual(err('corrupt'));
-    expect(store.raw.has(PLAYER_SEAT_KEY)).toBe(false);
+    ['entries that are not a list', JSON.stringify({ version: 1, entries: {} })],
+    ['no version', JSON.stringify({ entries: [] })],
+  ])('discards a stored value that is %s', (_name, raw) => {
+    const { tab, local } = browser();
+    local.raw.set(PLAYER_SEAT_KEY, raw);
+    expect(tab().seats.listOffers()).toEqual(err('corrupt'));
+    expect(local.raw.has(PLAYER_SEAT_KEY)).toBe(false);
   });
 
-  it('discards a seat from another version', () => {
-    const { seat, store } = setup();
-    store.raw.set(PLAYER_SEAT_KEY, rawSeat({ version: 2 }));
-    expect(seat.load()).toEqual(err('wrongVersion'));
-    expect(store.raw.has(PLAYER_SEAT_KEY)).toBe(false);
+  it('discards a stored list from another version', () => {
+    const { tab, local } = browser();
+    local.raw.set(PLAYER_SEAT_KEY, JSON.stringify({ version: 2, entries: [] }));
+    expect(tab().seats.listOffers()).toEqual(err('wrongVersion'));
+    expect(local.raw.has(PLAYER_SEAT_KEY)).toBe(false);
   });
 
-  it('discards a seat older than 12 hours', () => {
-    const { seat, store, clock } = setup();
-    seat.save(seatInput);
-    clock.now = NOW + SAVE_MAX_AGE_MS + 1;
-    expect(seat.load()).toEqual(err('expired'));
-    expect(store.raw.has(PLAYER_SEAT_KEY)).toBe(false);
+  it('nothing saved means no offers and no seat', () => {
+    const { tab } = browser();
+    expect(tab().seats.listOffers()).toEqual(ok([]));
+    expect(tab().seats.loadMine()).toEqual(err('none'));
+  });
+
+  it('removing one seat keeps the other', () => {
+    const { tab } = browser();
+    const first = tab();
+    const second = tab();
+    first.seats.save(ada);
+    second.seats.save(bo);
+    expect(first.seats.remove(code, adaId)).toEqual(ok(undefined));
+    expect(first.seats.loadMine()).toEqual(err('none'));
+    expect(second.seats.loadMine()).toEqual(ok({ ...bo, savedAt: NOW }));
+  });
+
+  it('removing a seat the tab does not hold leaves its marker alone', () => {
+    const { tab } = browser();
+    const first = tab();
+    first.seats.save(ada);
+    tab().seats.save(bo);
+    first.seats.remove(code, boId);
+    expect(first.seats.loadMine()).toEqual(ok({ ...ada, savedAt: NOW }));
+  });
+
+  it('removing a seat that is not saved is harmless', () => {
+    const { tab } = browser();
+    expect(tab().seats.remove(code, adaId)).toEqual(ok(undefined));
+  });
+
+  it('refuses to save invalid data', () => {
+    const { tab, local } = browser();
+    const { seats } = tab();
+    expect(seats.save({ ...ada, seatSecret: 'short' })).toEqual(err('invalidData'));
+    expect(seats.save({ ...ada, name: '' })).toEqual(err('invalidData'));
+    expect(seats.save({ ...ada, name: 'x'.repeat(21) })).toEqual(err('invalidData'));
+    expect(seats.save({ ...ada, playerId: '' as PlayerId })).toEqual(err('invalidData'));
+    expect(seats.save({ ...ada, code: 'abcd' as RoomCode })).toEqual(err('invalidData'));
+    expect(local.raw.has(PLAYER_SEAT_KEY)).toBe(false);
+  });
+
+  it('reports storage that fails', () => {
+    const { tab, local } = browser();
+    const { seats } = tab();
+    local.setBroken(true);
+    expect(seats.save(ada)).toEqual(err('storageUnavailable'));
+    expect(seats.listOffers()).toEqual(err('storageUnavailable'));
+    expect(seats.claim(code, adaId)).toEqual(err('storageUnavailable'));
+    expect(seats.remove(code, adaId)).toEqual(err('storageUnavailable'));
+  });
+
+  it('reads as no seat when the tab marker cannot be read', () => {
+    const { tab } = browser();
+    const { seats, session } = tab();
+    seats.save(ada);
+    session.setBroken(true);
+    expect(seats.loadMine()).toEqual(err('none'));
   });
 });
 

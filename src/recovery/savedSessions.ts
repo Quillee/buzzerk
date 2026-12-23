@@ -13,7 +13,8 @@ export const PLAYER_SEAT_KEY = 'buzzerk:player-seat';
 const MAX_CLOCK_SKEW_MS = 60_000;
 const MAX_PLAYER_ID_LENGTH = 128;
 
-export type LoadError = 'none' | 'corrupt' | 'wrongVersion' | 'expired' | StorageError;
+export type LoadError =
+  'none' | 'corrupt' | 'wrongVersion' | 'expired' | 'clockSkew' | StorageError;
 export type SaveError = 'invalidData' | StorageError;
 
 export type HostRoomData = {
@@ -42,6 +43,11 @@ const corrupt = err('corrupt' as const);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function checkAge(savedAt: number, now: number): 'fresh' | 'expired' | 'clockSkew' {
+  if (savedAt > now + MAX_CLOCK_SKEW_MS) return 'clockSkew';
+  return now - savedAt > SAVE_MAX_AGE_MS ? 'expired' : 'fresh';
+}
 
 function createSave<Data>(
   key: string,
@@ -78,8 +84,9 @@ function createSave<Data>(
       const savedAt = parsed.savedAt;
       if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return discard('corrupt');
       const now = clock();
-      if (savedAt > now + MAX_CLOCK_SKEW_MS) return discard('corrupt');
-      if (now - savedAt > SAVE_MAX_AGE_MS) return discard('expired');
+      const age = checkAge(savedAt, now);
+      if (age === 'clockSkew') return err('clockSkew');
+      if (age === 'expired') return discard('expired');
 
       const data = fromJson(parsed);
       if (!data.success) return discard('corrupt');
@@ -136,24 +143,187 @@ const isSeatData = (code: unknown, playerId: unknown, name: unknown, secret: unk
   );
 };
 
-export function createPlayerSeatSave(dependencies: Dependencies): Save<SeatData> {
-  return createSave<SeatData>(
-    PLAYER_SEAT_KEY,
-    dependencies,
-    (seat) =>
-      isSeatData(seat.code, seat.playerId, seat.name, seat.seatSecret)
-        ? ok({ ...seat })
-        : err('invalidData'),
-    (raw) => {
-      if (!isSeatData(raw.code, raw.playerId, raw.name, raw.seatSecret)) return corrupt;
-      return ok({
-        code: raw.code as RoomCode,
-        playerId: raw.playerId as PlayerId,
-        name: raw.name as string,
-        seatSecret: raw.seatSecret as string,
-      });
+export type SeatOffer = {
+  readonly code: RoomCode;
+  readonly playerId: PlayerId;
+  readonly name: string;
+  readonly savedAt: number;
+};
+
+export type PlayerSeats = {
+  readonly save: (seat: SeatData) => Result<void, SaveError>;
+  readonly loadMine: () => Result<SavedSeat, LoadError>;
+  readonly listOffers: (code?: RoomCode) => Result<readonly SeatOffer[], LoadError>;
+  readonly claim: (code: RoomCode, playerId: PlayerId) => Result<SavedSeat, LoadError>;
+  readonly remove: (code: RoomCode, playerId: PlayerId) => Result<void, StorageError>;
+};
+
+export const MAX_SAVED_SEATS = 4;
+const SEAT_MARKER_KEY = 'buzzerk:tab:seat';
+
+type SeatKey = { readonly code: RoomCode; readonly playerId: PlayerId };
+type SeatEntries = readonly SavedSeat[];
+
+const sameSeat = (left: SeatKey, right: SeatKey): boolean =>
+  left.code === right.code && left.playerId === right.playerId;
+
+function parseSeatEntry(raw: unknown, now: number): 'drop' | 'skewed' | SavedSeat {
+  if (!isRecord(raw)) return 'drop';
+  const { code, playerId, name, seatSecret, savedAt } = raw;
+  if (!isSeatData(code, playerId, name, seatSecret)) return 'drop';
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return 'drop';
+  const age = checkAge(savedAt, now);
+  if (age === 'expired') return 'drop';
+  const seat: SavedSeat = {
+    code: code as RoomCode,
+    playerId: playerId as PlayerId,
+    name: name as string,
+    seatSecret: seatSecret as string,
+    savedAt,
+  };
+  return age === 'clockSkew' ? 'skewed' : seat;
+}
+
+export function createPlayerSeats({
+  local,
+  session,
+  clock,
+}: {
+  readonly local: KeyValueStore;
+  readonly session: KeyValueStore;
+  readonly clock: Clock;
+}): PlayerSeats {
+  // Usable entries are what a caller may act on; skewed ones are kept on disk but unusable.
+  const readEntries = (): Result<
+    { readonly usable: SeatEntries; readonly stored: readonly unknown[] },
+    LoadError
+  > => {
+    const stored = local.get(PLAYER_SEAT_KEY);
+    if (!stored.success) return stored;
+    if (stored.data === null) return ok({ usable: [], stored: [] });
+
+    const discard = (error: LoadError): Result<never, LoadError> => {
+      local.remove(PLAYER_SEAT_KEY);
+      return err(error);
+    };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stored.data);
+    } catch {
+      return discard('corrupt');
+    }
+    if (!isRecord(parsed) || typeof parsed.version !== 'number') return discard('corrupt');
+    if (parsed.version !== SAVE_VERSION) return discard('wrongVersion');
+    if (!Array.isArray(parsed.entries)) return discard('corrupt');
+
+    const now = clock();
+    const usable: SavedSeat[] = [];
+    const kept: unknown[] = [];
+    for (const entry of parsed.entries as readonly unknown[]) {
+      const result = parseSeatEntry(entry, now);
+      if (result === 'drop') continue;
+      kept.push(entry);
+      if (result !== 'skewed') usable.push(result);
+    }
+    if (kept.length !== parsed.entries.length) writeRaw(kept);
+    return ok({ usable, stored: kept });
+  };
+
+  const writeRaw = (entries: readonly unknown[]): Result<void, StorageError> =>
+    local.set(PLAYER_SEAT_KEY, JSON.stringify({ version: SAVE_VERSION, entries }));
+
+  const readMarker = (): SeatKey | null => {
+    const stored = session.get(SEAT_MARKER_KEY);
+    if (!stored.success || stored.data === null) return null;
+    try {
+      const parsed: unknown = JSON.parse(stored.data);
+      if (!isRecord(parsed) || typeof parsed.code !== 'string') return null;
+      if (typeof parsed.playerId !== 'string') return null;
+      return { code: parsed.code as RoomCode, playerId: parsed.playerId as PlayerId };
+    } catch {
+      return null;
+    }
+  };
+
+  const writeMarker = (seat: SeatKey): void => {
+    session.set(SEAT_MARKER_KEY, JSON.stringify({ code: seat.code, playerId: seat.playerId }));
+  };
+
+  return {
+    save: (seat) => {
+      if (!isSeatData(seat.code, seat.playerId, seat.name, seat.seatSecret)) {
+        return err('invalidData');
+      }
+      const existing = readEntries();
+      if (!existing.success && existing.error === 'storageUnavailable') {
+        return err('storageUnavailable');
+      }
+      const others = existing.success
+        ? existing.data.stored.filter(
+            (entry) => !(isRecord(entry) && sameSeat(entry as unknown as SeatKey, seat)),
+          )
+        : [];
+      const entry = {
+        code: seat.code,
+        playerId: seat.playerId,
+        name: seat.name,
+        seatSecret: seat.seatSecret,
+        savedAt: clock(),
+      };
+      const written = writeRaw([entry, ...others].slice(0, MAX_SAVED_SEATS));
+      if (written.success) writeMarker(seat);
+      return written;
     },
-  );
+    loadMine: () => {
+      const marker = readMarker();
+      if (marker === null) return err('none');
+      const entries = readEntries();
+      if (!entries.success) return entries;
+      const mine = entries.data.usable.find((seat) => sameSeat(seat, marker));
+      if (mine !== undefined) return ok(mine);
+      const skewed = entries.data.stored.some(
+        (entry) => isRecord(entry) && sameSeat(entry as unknown as SeatKey, marker),
+      );
+      return err(skewed ? 'clockSkew' : 'none');
+    },
+    listOffers: (code) => {
+      const entries = readEntries();
+      if (!entries.success) return entries;
+      return ok(
+        entries.data.usable
+          .filter((seat) => code === undefined || seat.code === code)
+          .map(({ code: seatCode, playerId, name, savedAt }) => ({
+            code: seatCode,
+            playerId,
+            name,
+            savedAt,
+          })),
+      );
+    },
+    claim: (code, playerId) => {
+      const entries = readEntries();
+      if (!entries.success) return entries;
+      const seat = entries.data.usable.find((entry) => sameSeat(entry, { code, playerId }));
+      if (seat === undefined) return err('none');
+      writeMarker(seat);
+      return ok(seat);
+    },
+    remove: (code, playerId) => {
+      const entries = readEntries();
+      if (!entries.success) {
+        return entries.error === 'storageUnavailable' ? err('storageUnavailable') : ok(undefined);
+      }
+      const target = { code, playerId };
+      const remaining = entries.data.stored.filter(
+        (entry) => !(isRecord(entry) && sameSeat(entry as unknown as SeatKey, target)),
+      );
+      const written =
+        remaining.length === entries.data.stored.length ? ok(undefined) : writeRaw(remaining);
+      const marker = readMarker();
+      if (marker !== null && sameSeat(marker, target)) session.remove(SEAT_MARKER_KEY);
+      return written;
+    },
+  };
 }
 
 export type TabMarker = {
