@@ -51,7 +51,6 @@ export type RoomState =
 
 export type RoomEvent =
   | { readonly type: 'playerJoined'; readonly player: Pick<Player, 'id' | 'name'> }
-  | { readonly type: 'playerLeft'; readonly playerId: PlayerId }
   | { readonly type: 'playerAway'; readonly playerId: PlayerId }
   | { readonly type: 'playerBack'; readonly playerId: PlayerId }
   | { readonly type: 'playerRemoved'; readonly playerId: PlayerId }

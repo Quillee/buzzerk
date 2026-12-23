@@ -35,6 +35,7 @@ export const UNJOINED_PEER_TIMEOUT_MS = 15_000;
 export const HEARTBEAT_LIMIT_MS = 12_000;
 export const HEARTBEAT_CHECK_MS = 1_000;
 export const CHALLENGE_LIFETIME_MS = 15_000;
+export const MAX_FAILED_REJOINS = 3;
 
 export type HostStatus = 'opening' | 'open' | 'failed' | 'closed';
 
@@ -173,6 +174,8 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   const secretByPlayer = new Map<PlayerId, string>();
   const challengeByPeer = new Map<PeerId, PendingChallenge>();
   const lastHeardByPeer = new Map<PeerId, number>();
+  const joinDeadlineByPeer = new Map<PeerId, number>();
+  const failedRejoinsByPeer = new Map<PeerId, number>();
   const syncByPeer = new Map<PeerId, PeerSync>();
   const lastViewByPeer = new Map<PeerId, string>();
   const joinTimerByPeer = new Map<PeerId, ReturnType<typeof setTimeout>>();
@@ -275,17 +278,18 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     joinTimerByPeer.delete(peer);
   }
 
-  function startJoinTimer(peer: PeerId): void {
+  function startJoinTimer(peer: PeerId, delayMs = UNJOINED_PEER_TIMEOUT_MS): void {
     clearJoinTimer(peer);
     const timer = setTimeout(() => {
       joinTimerByPeer.delete(peer);
       hostTransport?.disconnect(peer);
-    }, UNJOINED_PEER_TIMEOUT_MS);
+    }, delayMs);
     joinTimerByPeer.set(peer, timer);
   }
 
   function handleConnected(peer: PeerId): void {
     lastHeardByPeer.set(peer, clock());
+    joinDeadlineByPeer.set(peer, clock() + UNJOINED_PEER_TIMEOUT_MS);
     startJoinTimer(peer);
     sendPing(peer, { samples: [], pending: [], offset: null, restartedAt: null });
   }
@@ -297,6 +301,8 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     syncByPeer.delete(peer);
     lastViewByPeer.delete(peer);
     lastHeardByPeer.delete(peer);
+    joinDeadlineByPeer.delete(peer);
+    failedRejoinsByPeer.delete(peer);
     const playerId = playerByPeer.get(peer);
     playerByPeer.delete(peer);
     if (playerId !== undefined && peerByPlayer.get(playerId) === peer) {
@@ -320,7 +326,16 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
 
   function rejectRejoin(peer: PeerId, reason: RejoinError): void {
     hostTransport?.send(peer, { type: 'rejoinRejected', reason });
-    if (lastHeardByPeer.has(peer) && !playerByPeer.has(peer)) startJoinTimer(peer);
+    const deadline = joinDeadlineByPeer.get(peer);
+    if (deadline === undefined || playerByPeer.has(peer)) return;
+    const failures = (failedRejoinsByPeer.get(peer) ?? 0) + 1;
+    failedRejoinsByPeer.set(peer, failures);
+    if (failures >= MAX_FAILED_REJOINS) {
+      hostTransport?.disconnect(peer);
+      return;
+    }
+    // A rejection must not stretch the time an unproven connection may stay open.
+    if (!joinTimerByPeer.has(peer)) startJoinTimer(peer, Math.max(0, deadline - clock()));
   }
 
   function handleMessage(peer: PeerId, message: PlayerMessage): void {
@@ -541,6 +556,8 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     for (const pending of challengeByPeer.values()) clearTimeout(pending.timer);
     challengeByPeer.clear();
     lastHeardByPeer.clear();
+    joinDeadlineByPeer.clear();
+    failedRejoinsByPeer.clear();
     peerByPlayer.clear();
     secretByPlayer.clear();
     for (const timer of joinTimerByPeer.values()) clearTimeout(timer);

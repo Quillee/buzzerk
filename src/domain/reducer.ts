@@ -32,8 +32,6 @@ export function reduceRoom(state: RoomState, event: RoomEvent): RoomState {
   switch (event.type) {
     case 'playerJoined':
       return joinPlayer(state, event.player);
-    case 'playerLeft':
-      return leavePlayer(state, event.playerId);
     case 'playerAway':
       return setPresence(state, event.playerId, 'away');
     case 'playerBack':

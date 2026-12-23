@@ -152,7 +152,7 @@ test.describe('round', () => {
     await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
   });
 
-  test('a player closing their tab stays on the host list as an away seat', async ({ browser }) => {
+  test('a player closing their tab keeps their name on the host list', async ({ browser }) => {
     const { host, code } = await hostRoom(browser);
     const ada = await openPage(browser, PHONE);
     await joinFromLanding(ada, code, 'Ada');

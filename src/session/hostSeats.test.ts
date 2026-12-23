@@ -3,12 +3,14 @@ import type { HostMessage } from '../domain/protocol';
 import type { Result } from '../domain/result';
 import type { PlayerTransport } from '../domain/transport';
 import { MAX_PLAYERS, type PlayerId, type RoomCode } from '../domain/types';
+import type { ProofCrypto } from '../recovery/ports';
 import { createFakeCrypto, createFakeRandom } from '../recovery/fakePorts';
 import { computeProof } from '../recovery/seatProof';
 import { createFakeNetwork, type FakeNetwork } from '../transport/fakeTransport';
 import {
   CHALLENGE_LIFETIME_MS,
   createHostStore,
+  MAX_FAILED_REJOINS,
   HEARTBEAT_LIMIT_MS,
   UNJOINED_PEER_TIMEOUT_MS,
   type HostStore,
@@ -42,14 +44,44 @@ function counterIds(): () => PlayerId {
   };
 }
 
-async function openHost(network: FakeNetwork): Promise<HostStore> {
+type GatedCrypto = {
+  readonly crypto: ProofCrypto;
+  readonly hold: () => void;
+  readonly release: () => Promise<void>;
+};
+
+function gatedCrypto(): GatedCrypto {
+  let held = false;
+  const waiting: (() => void)[] = [];
+  return {
+    crypto: {
+      hmac: async (key, message) => {
+        if (held) await new Promise<void>((resume) => waiting.push(resume));
+        return crypto.hmac(key, message);
+      },
+    },
+    hold: () => {
+      held = true;
+    },
+    release: async () => {
+      held = false;
+      for (const resume of waiting.splice(0)) resume();
+      await settle(0);
+    },
+  };
+}
+
+async function openHost(
+  network: FakeNetwork,
+  hostCrypto: ProofCrypto = crypto,
+): Promise<HostStore> {
   const host = createHostStore({
     transport: network.createTransport({ peerId: 'host' }),
     clock: () => Date.now(),
     code: CODE,
     createPlayerId: counterIds(),
     random: createFakeRandom(),
-    crypto,
+    crypto: hostCrypto,
   });
   await settle(0);
   return host;
@@ -580,6 +612,283 @@ describe('host seats and presence', () => {
       winner.transport.send({ type: 'buzz', clientAt: Date.now(), opening: 1 });
       await settle(300);
       expect(host.getState().room.phase).toBe('locked');
+    });
+  });
+
+  describe('proofs and challenges are bound to one seat and used once', () => {
+    it('refuses a proof made with another seat secret', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      const bob = await join(network, 'bob', 'Bob');
+      const annSeat = seatOf(ann);
+      const bobSeat = seatOf(bob);
+      ann.transport.close();
+      bob.transport.close();
+      await settle(10);
+
+      for (const [asked, secretOf] of [
+        [annSeat, bobSeat],
+        [bobSeat, annSeat],
+      ] as const) {
+        const thief = await connect(network, `thief-${asked.playerId}`);
+        const challenge = await askToRejoin(thief, asked);
+        thief.transport.send({ type: 'rejoinProof', proof: await proofFor(secretOf, challenge) });
+        await settle(10);
+        expect(messagesOf(thief, 'rejoinRejected')).toEqual([
+          { type: 'rejoinRejected', reason: 'proofFailed' },
+        ]);
+      }
+      expect(host.getState().room.players.map((player) => player.presence)).toEqual([
+        'away',
+        'away',
+      ]);
+    });
+
+    it('consumes a challenge with its first proof, right or wrong', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      const seat = seatOf(ann);
+      ann.transport.close();
+      await settle(10);
+
+      const client = await connect(network, 'client');
+      const challenge = await askToRejoin(client, seat);
+      client.transport.send({ type: 'rejoinProof', proof: 'a'.repeat(43) });
+      await settle(10);
+      client.transport.send({ type: 'rejoinProof', proof: await proofFor(seat, challenge) });
+      await settle(3_000);
+
+      expect(messagesOf(client, 'rejoinRejected')).toEqual([
+        { type: 'rejoinRejected', reason: 'proofFailed' },
+        { type: 'rejoinRejected', reason: 'proofFailed' },
+      ]);
+      expect(presenceOf(host, seat.playerId)).toBe('away');
+    });
+
+    it('sends the current room to a connection that replaces a live one', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const old = await join(network, 'old', 'Ann');
+      await join(network, 'bob', 'Bob');
+      host.getState().arm();
+      await settle(10);
+      expect(presenceOf(host, seatOf(old).playerId)).toBe('connected');
+
+      const fresh = await rejoin(network, 'fresh', seatOf(old));
+
+      const last = messagesOf(fresh, 'snapshot').at(-1);
+      expect(last).toBeDefined();
+      expect(JSON.stringify(last?.state)).toBe(JSON.stringify(host.getState().room));
+    });
+
+    it('clears a pending challenge when the connection joins instead', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      ann.transport.close();
+      await settle(10);
+      const client = await connect(network, 'client');
+      await askToRejoin(client, seatOf(ann));
+      client.transport.send({ type: 'join', name: 'Zed' });
+      await settle(CHALLENGE_LIFETIME_MS + 1_000);
+      expect(messagesOf(client, 'joinAccepted')).toHaveLength(1);
+      expect(messagesOf(client, 'rejoinRejected')).toHaveLength(0);
+      expect(namesOf(host)).toEqual(['Ann', 'Zed']);
+    });
+
+    it('clears the challenge timer of a connection that goes away', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      ann.transport.close();
+      await settle(10);
+      const baseline = vi.getTimerCount();
+      const client = await connect(network, 'client');
+      await askToRejoin(client, seatOf(ann));
+      client.transport.close();
+      await settle(10);
+      expect(vi.getTimerCount()).toBe(baseline);
+    });
+  });
+
+  describe('a connection that changes while its proof is being checked', () => {
+    it('does not seat a connection that dropped, nor cut off the live one', async () => {
+      const gate = gatedCrypto();
+      const network = createFakeNetwork();
+      const host = await openHost(network, gate.crypto);
+      const old = await join(network, 'old', 'Ann');
+      const seat = seatOf(old);
+      const back = await connect(network, 'back');
+      const challenge = await askToRejoin(back, seat);
+      const proof = await proofFor(seat, challenge);
+
+      gate.hold();
+      back.transport.send({ type: 'rejoinProof', proof });
+      await settle(10);
+      back.transport.close();
+      await settle(10);
+      await gate.release();
+      await settle(100);
+
+      expect(messagesOf(old, 'seatReplaced')).toHaveLength(0);
+      expect(old.ended.value).toBe(false);
+      expect(presenceOf(host, seat.playerId)).toBe('connected');
+      old.transport.close();
+      await settle(10);
+      expect(presenceOf(host, seat.playerId)).toBe('away');
+    });
+
+    it('leaves a dropped connection without a seat when the seat was away', async () => {
+      const gate = gatedCrypto();
+      const network = createFakeNetwork();
+      const host = await openHost(network, gate.crypto);
+      const ann = await join(network, 'ann', 'Ann');
+      const seat = seatOf(ann);
+      ann.transport.close();
+      await settle(10);
+      const back = await connect(network, 'back');
+      const challenge = await askToRejoin(back, seat);
+      const proof = await proofFor(seat, challenge);
+
+      gate.hold();
+      back.transport.send({ type: 'rejoinProof', proof });
+      await settle(10);
+      back.transport.close();
+      await settle(10);
+      await gate.release();
+      await settle(100);
+
+      expect(presenceOf(host, seat.playerId)).toBe('away');
+    });
+
+    it('answers seatGone when the seat is removed during the check', async () => {
+      const gate = gatedCrypto();
+      const network = createFakeNetwork();
+      const host = await openHost(network, gate.crypto);
+      const ann = await join(network, 'ann', 'Ann');
+      const seat = seatOf(ann);
+      ann.transport.close();
+      await settle(10);
+      const back = await connect(network, 'back');
+      const challenge = await askToRejoin(back, seat);
+      const proof = await proofFor(seat, challenge);
+
+      gate.hold();
+      back.transport.send({ type: 'rejoinProof', proof });
+      await settle(10);
+      host.getState().removePlayer(seat.playerId);
+      await gate.release();
+      await settle(100);
+
+      expect(messagesOf(back, 'rejoinRejected')).toEqual([
+        { type: 'rejoinRejected', reason: 'seatGone' },
+      ]);
+      expect(messagesOf(back, 'snapshot')).toHaveLength(0);
+      expect(host.getState().room.players).toEqual([]);
+    });
+  });
+
+  describe('failed rejoin attempts', () => {
+    it('closes a connection after the third rejected attempt, whatever the reason', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const client = await connect(network, 'client');
+      expect(MAX_FAILED_REJOINS).toBe(3);
+
+      client.transport.send({ type: 'rejoin', playerId: 'one' as PlayerId });
+      await settle(10);
+      client.transport.send({ type: 'rejoinProof', proof: 'a'.repeat(43) });
+      await settle(10);
+      expect(client.ended.value).toBe(false);
+      client.transport.send({ type: 'rejoin', playerId: 'two' as PlayerId });
+      await settle(10);
+
+      expect(messagesOf(client, 'rejoinRejected')).toHaveLength(3);
+      expect(client.ended.value).toBe(true);
+    });
+
+    it('lets a connection succeed on its third attempt', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      const seat = seatOf(ann);
+      ann.transport.close();
+      await settle(10);
+
+      const client = await connect(network, 'client');
+      client.transport.send({ type: 'rejoin', playerId: 'one' as PlayerId });
+      await settle(10);
+      client.transport.send({ type: 'rejoinProof', proof: 'a'.repeat(43) });
+      await settle(10);
+      const challenge = await askToRejoin(client, seat);
+      client.transport.send({ type: 'rejoinProof', proof: await proofFor(seat, challenge) });
+      await settle(3_000);
+
+      expect(client.ended.value).toBe(false);
+      expect(presenceOf(host, seat.playerId)).toBe('connected');
+    });
+
+    it('does not give a rejected connection extra time', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const client = await connect(network, 'client');
+      await settle(10_000);
+      client.transport.send({ type: 'rejoin', playerId: 'one' as PlayerId });
+      await settle(UNJOINED_PEER_TIMEOUT_MS - 10_000 + 100);
+      expect(messagesOf(client, 'rejoinRejected')).toHaveLength(1);
+      expect(client.ended.value).toBe(true);
+    });
+  });
+
+  describe('secrets in traffic', () => {
+    it('appear only in seatGranted to the player who owns the seat', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await join(network, 'ann', 'Ann');
+      const bob = await join(network, 'bob', 'Bob');
+      const cy = await join(network, 'cy', 'Cy');
+      const seats = [seatOf(ann), seatOf(bob), seatOf(cy)];
+      const everyone: Client[] = [ann, bob, cy];
+
+      host.getState().arm();
+      await settle(10);
+      bob.transport.send({ type: 'buzz', clientAt: Date.now(), opening: 1 });
+      await settle(300);
+      host.getState().judge(1, 'correct');
+      ann.transport.close();
+      cy.transport.close();
+      await settle(10);
+      everyone.push(await rejoin(network, 'ann-again', seats[0] as Seat));
+      everyone.push(await rejoin(network, 'bob-again', seats[1] as Seat));
+      host.getState().removePlayer(seats[2]?.playerId as PlayerId);
+      const gone = await connect(network, 'cy-again');
+      gone.transport.send({ type: 'rejoin', playerId: seats[2]?.playerId as PlayerId });
+      const thief = await connect(network, 'thief');
+      const challenge = await askToRejoin(thief, seats[0] as Seat);
+      thief.transport.send({
+        type: 'rejoinProof',
+        proof: await proofFor(seats[1] as Seat, challenge),
+      });
+      everyone.push(gone, thief);
+      host.getState().endQuestion();
+      await settle(3_000);
+
+      const secrets = seats.map((seat) => seat.secret);
+      const owners = [ann, bob, cy];
+      for (const client of everyone) {
+        for (const message of client.received) {
+          const text = JSON.stringify(message);
+          const leaked = secrets.filter((secret) => text.includes(secret));
+          if (leaked.length === 0) continue;
+          const ownIndex = owners.indexOf(client);
+          expect(message.type).toBe('seatGranted');
+          expect(leaked).toEqual([secrets[ownIndex]]);
+        }
+      }
+      expect(JSON.stringify(host.getState().room)).not.toContain(secrets[0]);
+      expect(messagesOf(gone, 'rejoinRejected')).toHaveLength(1);
     });
   });
 

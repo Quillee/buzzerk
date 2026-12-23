@@ -2258,6 +2258,15 @@ describe('session stores', () => {
       });
       const lastForB = stub.sent.filter((entry) => entry.peer === 'b').at(-1);
       expect(lastForB?.message).toEqual({ type: 'snapshot', state: host.getState().room });
+
+      host.getState().removePlayer('a' as PlayerId);
+      await settle(10);
+      expect(host.getState().room).toMatchObject({
+        phase: 'idle',
+        players: [{ id: 'b', name: 'Bob' }],
+      });
+      const finalForB = stub.sent.filter((entry) => entry.peer === 'b').at(-1);
+      expect(finalForB?.message).toEqual({ type: 'snapshot', state: host.getState().room });
     });
 
     it('leaves no ghost when accepting a join drops the peer', async () => {
