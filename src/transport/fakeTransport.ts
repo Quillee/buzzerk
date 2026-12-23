@@ -5,6 +5,7 @@ import {
   type PlayerMessage,
 } from '../domain/protocol';
 import { err, ok } from '../domain/result';
+import { isToken } from '../domain/tokens';
 import {
   LAST_MESSAGE_TIMEOUT_MS,
   type HostOptions,
@@ -181,14 +182,10 @@ function endAfterMessage(connection: Connection, message: HostMessage): void {
 
 const isDead = (hosting: Hosting): boolean => hosting.crashed || hosting.severed;
 
+// The broker hands the code to the new socket; the old host keeps its connections but is no
+// longer registered, so it hears nothing of players who join the new room.
 function displace(hosting: Hosting): void {
-  hosting.closed = true;
   hosting.displaced = true;
-  for (const connection of hosting.connections.values()) connection.severed = true;
-  hosting.connections.clear();
-  hosting.messages.close();
-  hosting.connected.close();
-  hosting.disconnected.close();
 }
 
 function createHostTransport(
@@ -196,6 +193,12 @@ function createHostTransport(
   rooms: Map<RoomCode, Hosting>,
   isOffline: () => boolean,
 ): HostTransport {
+  const takeCodeBack = (): void => {
+    const holder = rooms.get(hosting.code);
+    if (holder !== undefined && holder !== hosting) displace(holder);
+    hosting.displaced = false;
+    rooms.set(hosting.code, hosting);
+  };
   const shutDown = (endConnection: (connection: Connection) => void) => {
     if (hosting.closed || hosting.crashed) return;
     hosting.closed = true;
@@ -240,9 +243,9 @@ function createHostTransport(
     },
     reregister: async () => {
       if (hosting.crashed) return err('connectionFailed');
-      if (hosting.displaced) return err('codeTaken');
       if (hosting.closed) return err('connectionFailed');
       if (isOffline() || hosting.severed) return err('brokerUnreachable');
+      if (hosting.displaced) takeCodeBack();
       return ok(undefined);
     },
   };
@@ -264,6 +267,7 @@ function createPlayerTransport(connection: Connection): PlayerTransport {
 export function createFakeNetwork(): FakeNetwork {
   const rooms = new Map<RoomCode, Hosting>();
   const links = new Map<string, Link>();
+  const hostings = new Set<Hosting>();
   const playerConnections = new Map<string, Set<Connection>>();
   let offline = false;
   let deviceCount = 0;
@@ -272,7 +276,8 @@ export function createFakeNetwork(): FakeNetwork {
     for (const connection of playerConnections.get(peerId) ?? []) visit(connection);
   };
   const eachHostingOf = (peerId: string, visit: (hosting: Hosting) => void): void => {
-    for (const hosting of rooms.values()) if (hosting.hostId === peerId) visit(hosting);
+    for (const hosting of hostings)
+      if (hosting.hostId === peerId && !hosting.closed) visit(hosting);
   };
 
   const linkFor = (peerId: string): Link => {
@@ -295,11 +300,12 @@ export function createFakeNetwork(): FakeNetwork {
         host: async (code, hostOptions?: HostOptions) => {
           if (offline) return err('brokerUnreachable');
           const brokerToken = hostOptions?.brokerToken;
+          if (brokerToken !== undefined && !isToken(brokerToken)) return err('connectionFailed');
           const existing = rooms.get(code);
           if (existing) {
-            const reclaimable =
-              isDead(existing) && brokerToken !== undefined && existing.brokerToken === brokerToken;
-            if (!reclaimable) return err('codeTaken');
+            if (brokerToken === undefined || existing.brokerToken !== brokerToken) {
+              return err('codeTaken');
+            }
             displace(existing);
           }
           const hosting: Hosting = {
@@ -316,6 +322,7 @@ export function createFakeNetwork(): FakeNetwork {
             connections: new Map(),
           };
           rooms.set(code, hosting);
+          hostings.add(hosting);
           return ok(createHostTransport(hosting, rooms, () => offline));
         },
         join: async (code) => {

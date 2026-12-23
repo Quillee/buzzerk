@@ -942,6 +942,122 @@ test.describe('peer transport', () => {
       }
     });
 
+    test('a displaced live host keeps its players, hears none of the new room, and can take the code back', async ({
+      context,
+    }) => {
+      const port = await freePort();
+      const query = `?port=${port}`;
+      const code = randomCode();
+      const token = newBrokerToken();
+      const broker = await startBroker(port);
+      try {
+        const stale = await openParticipant(context, query);
+        expect(await tryHost(stale, code, token)).toEqual(OK);
+        const ada = await seatPlayer(context, code, 'Ada', query);
+        await seatedPeer(stale, 'Ada');
+        const reborn = await openParticipant(context, query);
+        expect(await tryHost(reborn, code, token)).toEqual(OK);
+
+        await sendJoin(ada, 'Ada again');
+        await stale.evaluate(() => window.harness.broadcast({ type: 'syncPing', pingId: 41 }));
+        await expect
+          .poll(() => ada.evaluate(() => window.harness.receivedFromHost), SETTLE)
+          .toEqual([{ type: 'syncPing', pingId: 41 }]);
+        await expect
+          .poll(
+            async () =>
+              (await stale.evaluate(() => window.harness.receivedFromPlayers)).map(
+                ({ message }) => message.type,
+              ),
+            SETTLE,
+          )
+          .toEqual(['join', 'join']);
+        expect(await ada.evaluate(() => window.harness.ownDisconnects)).toBe(0);
+        expect(await stale.evaluate(() => window.harness.disconnectedPeers)).toEqual([]);
+        expect(await reborn.evaluate(() => window.harness.receivedFromPlayers)).toEqual([]);
+        const ben = await seatPlayer(context, code, 'Ben', query);
+        await seatedPeer(reborn, 'Ben');
+        expect(await stale.evaluate(() => window.harness.connectedPeers)).toHaveLength(1);
+
+        expect(await stale.evaluate(() => window.harness.reregister())).toEqual(OK);
+        const cy = await seatPlayer(context, code, 'Cy', query);
+        await seatedPeer(stale, 'Cy');
+        expect(await ben.evaluate(() => window.harness.ownDisconnects)).toBe(0);
+        expect(await cy.evaluate(() => window.harness.ownDisconnects)).toBe(0);
+      } finally {
+        await broker.stop();
+      }
+    });
+
+    test('registering again on a healthy host starts no reconnect timer', async ({ context }) => {
+      const port = await freePort();
+      const broker = await startBroker(port);
+      try {
+        const host = await context.newPage();
+        await host.addInitScript(() => {
+          const native = window.setTimeout.bind(window);
+          const counts = { reconnect: 0 };
+          Object.assign(window, { reconnectTimers: counts });
+          window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+            if (delay === 2_000) counts.reconnect += 1;
+            return native(handler, delay, ...rest);
+          }) as typeof window.setTimeout;
+        });
+        await host.goto(`harness/transport.html?port=${port}`);
+        expect(await tryHost(host, randomCode(), newBrokerToken())).toEqual(OK);
+
+        expect(await host.evaluate(() => window.harness.reregister())).toEqual(OK);
+
+        expect(
+          await host.evaluate(
+            () => (window as unknown as { reconnectTimers: { reconnect: number } }).reconnectTimers,
+          ),
+        ).toEqual({ reconnect: 0 });
+      } finally {
+        await broker.stop();
+      }
+    });
+
+    test('closing while registering again is retrying ends it at once with a typed error', async ({
+      context,
+    }) => {
+      test.setTimeout(LONG_TEST);
+      const port = await freePort();
+      let broker: Broker | undefined = await startBroker(port);
+      let stopSilent: (() => Promise<void>) | undefined;
+      try {
+        const host = await openParticipant(context, `?port=${port}&timeoutMs=20000`);
+        expect(await tryHost(host, randomCode(), newBrokerToken())).toEqual(OK);
+        await broker.stop();
+        broker = undefined;
+        stopSilent = await startSilentListener(port);
+        let sockets = 0;
+        host.on('websocket', () => {
+          sockets += 1;
+        });
+
+        const pending = host.evaluate(async () => {
+          const outcome = await window.harness.reregister();
+          return { outcome, at: Date.now() };
+        });
+        await pause(2_200);
+        const closedAt = await host.evaluate(() => {
+          window.harness.close();
+          return Date.now();
+        });
+        const settled = await pending;
+        const socketsAtClose = sockets;
+        await pause(2_500);
+
+        expect(settled.outcome).toEqual({ success: false, error: 'connectionFailed' });
+        expect(settled.at - closedAt).toBeLessThan(500);
+        expect(sockets).toBe(socketsAtClose);
+      } finally {
+        await stopSilent?.();
+        await broker?.stop();
+      }
+    });
+
     test('registering again after close reports connectionFailed', async ({ context }) => {
       const host = await openParticipant(context);
       expect(await tryHost(host, randomCode(), newBrokerToken())).toEqual(OK);

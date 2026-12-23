@@ -106,10 +106,14 @@ function registerOnce(
       clearTimeout(timer);
       peer.off('open', onOpen);
       peer.off('error', onError);
+      peer.off('close', onClose);
       resolve(result);
     };
     const onOpen = (): void => {
       finish(ok(undefined));
+    };
+    const onClose = (): void => {
+      finish(err('connectionFailed'));
     };
     const onError = (error: { readonly type: string }): void => {
       if (error.type === 'webrtc' || error.type === 'peer-unavailable') return;
@@ -120,6 +124,7 @@ function registerOnce(
     }, attemptMs);
     peer.on('open', onOpen);
     peer.on('error', onError);
+    peer.on('close', onClose);
     try {
       peer.reconnect();
     } catch {
@@ -175,6 +180,7 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
   const disconnected = createEmitter<[PeerId]>();
   let closed = false;
   let registering: Promise<Result<void, TransportError>> | undefined;
+  let registrationRunning = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
   const release = (connection: DataConnection): void => {
@@ -308,8 +314,10 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
   const reregister = (): Promise<Result<void, TransportError>> => {
     if (registering !== undefined) return registering;
     clearTimeout(reconnectTimer);
+    registrationRunning = true;
     const attempt = registerAgain().then((result) => {
       registering = undefined;
+      registrationRunning = false;
       const lost = !result.success && result.error !== 'codeTaken';
       if (lost && !closed && !peer.destroyed && peer.disconnected) scheduleReconnect();
       return result;
@@ -319,7 +327,7 @@ function createHostRoom(peer: Peer, timeoutMs: number): HostTransport {
   };
 
   peer.on('disconnected', () => {
-    if (closed || peer.destroyed || registering !== undefined) return;
+    if (closed || peer.destroyed || registrationRunning) return;
     scheduleReconnect();
   });
 
