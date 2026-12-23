@@ -1,5 +1,6 @@
 import { err, ok, type Result } from './result';
 import { parseRoomCode } from './roomCode';
+import { isToken } from './tokens';
 import {
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
@@ -64,7 +65,7 @@ const isRejoinError = (value: unknown): value is RejoinError =>
   REJOIN_ERRORS.some((reason) => reason === value);
 const isPresence = (value: unknown): value is Presence =>
   PRESENCES.some((presence) => presence === value);
-const isToken = (value: unknown): value is string =>
+const isIdentifier = (value: unknown): value is string =>
   isString(value) && value.length > 0 && value.length <= MAX_TOKEN_LENGTH;
 const isBarReason = (value: unknown): value is Barred['reason'] =>
   BAR_REASONS.some((reason) => reason === value);
@@ -218,7 +219,7 @@ export function parsePlayerMessage(raw: unknown): Parsed<PlayerMessage> {
         ? ok({ type: 'buzz', clientAt: raw.clientAt, opening: raw.opening })
         : invalid;
     case 'rejoin':
-      return isToken(raw.playerId)
+      return isIdentifier(raw.playerId)
         ? ok({ type: 'rejoin', playerId: raw.playerId as PlayerId })
         : invalid;
     case 'rejoinProof':

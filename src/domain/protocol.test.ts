@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { parseHostMessage, parsePlayerMessage, parseRoomState } from './protocol';
 
 const invalid = { success: false, error: 'invalidMessage' };
+const token = (fill: string): string => fill.repeat(43);
+const WRONG_TOKENS = [
+  'ab12',
+  'a'.repeat(42),
+  'a'.repeat(44),
+  `${'a'.repeat(42)}+`,
+  `${'a'.repeat(42)}=`,
+  `${'a'.repeat(42)} `,
+  `${'a'.repeat(42)}\n`,
+  `${'a'.repeat(42)}é`,
+];
 
 const ada = { id: 'p1', name: 'Ada', score: 2, presence: 'connected' };
 const base = {
@@ -102,14 +113,26 @@ describe('parsePlayerMessage', () => {
     expect(parsePlayerMessage({ type: 'syncPing', pingId: 1 })).toEqual(invalid);
   });
 
+  it('accepts a proof of exactly 43 characters from the URL-safe alphabet', () => {
+    const proof = `${'A'.repeat(20)}-_${'9'.repeat(21)}`;
+    expect(parsePlayerMessage({ type: 'rejoinProof', proof })).toEqual({
+      success: true,
+      data: { type: 'rejoinProof', proof },
+    });
+  });
+
+  it.each(WRONG_TOKENS)('rejects the proof %j', (proof) => {
+    expect(parsePlayerMessage({ type: 'rejoinProof', proof })).toEqual(invalid);
+  });
+
   it('parses a rejoin request and its proof, dropping extra fields', () => {
     expect(parsePlayerMessage({ type: 'rejoin', playerId: 'p1', seatSecret: 's' })).toEqual({
       success: true,
       data: { type: 'rejoin', playerId: 'p1' },
     });
-    expect(parsePlayerMessage({ type: 'rejoinProof', proof: 'ab12', x: 1 })).toEqual({
+    expect(parsePlayerMessage({ type: 'rejoinProof', proof: token('b'), x: 1 })).toEqual({
       success: true,
-      data: { type: 'rejoinProof', proof: 'ab12' },
+      data: { type: 'rejoinProof', proof: token('b') },
     });
   });
 
@@ -192,13 +215,13 @@ describe('parseHostMessage', () => {
   });
 
   it('parses the seat and rejoin messages, dropping extra fields', () => {
-    expect(parseHostMessage({ type: 'seatGranted', seatSecret: 'abc123', x: 1 })).toEqual({
+    expect(parseHostMessage({ type: 'seatGranted', seatSecret: token('a'), x: 1 })).toEqual({
       success: true,
-      data: { type: 'seatGranted', seatSecret: 'abc123' },
+      data: { type: 'seatGranted', seatSecret: token('a') },
     });
-    expect(parseHostMessage({ type: 'rejoinChallenge', challenge: 'c0ffee' })).toEqual({
+    expect(parseHostMessage({ type: 'rejoinChallenge', challenge: token('c') })).toEqual({
       success: true,
-      data: { type: 'rejoinChallenge', challenge: 'c0ffee' },
+      data: { type: 'rejoinChallenge', challenge: token('c') },
     });
     expect(parseHostMessage({ type: 'rejoinRejected', reason: 'seatGone' })).toEqual({
       success: true,
@@ -230,6 +253,11 @@ describe('parseHostMessage', () => {
     { type: 'rejoinRejected', reason: 'nameTaken' },
   ])('rejects %j', (raw) => {
     expect(parseHostMessage(raw)).toEqual(invalid);
+  });
+
+  it.each(WRONG_TOKENS)('rejects the seat secret and challenge %j', (value) => {
+    expect(parseHostMessage({ type: 'seatGranted', seatSecret: value })).toEqual(invalid);
+    expect(parseHostMessage({ type: 'rejoinChallenge', challenge: value })).toEqual(invalid);
   });
 
   it('rejects player messages', () => {
