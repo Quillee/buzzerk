@@ -30,7 +30,7 @@ export type PlayerStatus =
 export type ReconnectReason = 'reconnecting' | 'hostAway' | 'noConnection' | 'hostUnreachable';
 // Status roomClosed: the host said so, or the grace period ended after this last failure.
 export type ClosedReason = 'hostClosed' | 'roomNotFound' | 'brokerUnreachable' | 'hostUnreachable';
-// Status seatLost: a final answer. Only seatGone also forgets the saved seat.
+// Status seatLost: a final answer. The saved seat stays; only leaving or a new join drops it.
 export type SeatLostReason = 'seatGone' | 'replaced' | 'proofFailed' | 'insecurePage';
 export type PlayerReason = ReconnectReason | ClosedReason | SeatLostReason;
 
@@ -46,7 +46,10 @@ export type PlayerState = {
   readonly pressedOpening: number | null;
   readonly join: (code: RoomCode, name: string) => Promise<void>;
   readonly buzz: () => void;
+  // Tears the session down but keeps the saved seat, for a page that is going away.
   readonly close: () => void;
+  // A deliberate leave: forgets this tab's saved seat, then closes.
+  readonly leave: () => void;
   // Tries now: for coming back online, returning to the page, or "Try again" after the wait.
   readonly retry: () => void;
   readonly offersFor: (code: RoomCode) => readonly SeatOffer[];
@@ -140,6 +143,7 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     join,
     buzz,
     close,
+    leave,
     retry,
     offersFor,
     claimSeat,
@@ -153,6 +157,7 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
   let staleSeat: Seat | null = null;
   let joining: { readonly code: RoomCode; readonly name: string } | null = null;
   let failedCount = 0;
+  let proofRefused = false;
   let lastFailure: ReconnectReason | null = null;
   let lastHeardAt = 0;
   let lastCheckAt = 0;
@@ -203,12 +208,6 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     return current;
   }
 
-  function forgetSeat(): void {
-    if (seat === null) return;
-    seats?.remove(seat.code, seat.playerId);
-    seat = null;
-  }
-
   function handleHostMessage(message: HostMessage): void {
     lastHeardAt = clock();
     switch (message.type) {
@@ -240,9 +239,7 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
         if (isLinked()) loseSeat('replaced');
         return;
       case 'playerRemoved':
-        if (!isLinked()) return;
-        forgetSeat();
-        loseSeat('seatGone');
+        if (isLinked()) loseSeat('seatGone');
         return;
       default: {
         const unreachable: never = message;
@@ -275,8 +272,11 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     if (seat !== null) return;
     seat = { code: joining.code, playerId, name: joining.name, secret };
     seats.save({ code: seat.code, playerId, name: seat.name, seatSecret: secret });
-    if (staleSeat !== null) seats.remove(staleSeat.code, staleSeat.playerId);
+    const replaced = staleSeat;
     staleSeat = null;
+    if (replaced !== null && replaced.code === seat.code && replaced.playerId !== playerId) {
+      seats.remove(replaced.code, replaced.playerId);
+    }
   }
 
   function handleSnapshot(state: RoomState): void {
@@ -300,7 +300,6 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
       detach()?.close();
       clearRecoveryTimers();
       runningAttempt = null;
-      forgetSeat();
       store.setState({
         status: 'roomClosed',
         reason: 'hostClosed',
@@ -370,6 +369,7 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     clearRecoveryTimers();
     seat = target;
     failedCount = 0;
+    proofRefused = false;
     lastFailure = null;
     const graceEndsAt = clock() + RECONNECT_GRACE_MS;
     graceTimer = setTimeout(endGrace, RECONNECT_GRACE_MS);
@@ -483,11 +483,16 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     if (store.getState().status !== 'reconnecting' || handshake === null) return;
     switch (reason) {
       case 'seatGone':
-        forgetSeat();
         loseSeat('seatGone');
         return;
       case 'proofFailed':
-        loseSeat('proofFailed');
+        // The host also says this when a challenge lapsed, so one refusal is tried again.
+        if (proofRefused) {
+          loseSeat('proofFailed');
+          return;
+        }
+        proofRefused = true;
+        failAttempt('reconnecting');
         return;
       default: {
         const unreachable: never = reason;
@@ -510,7 +515,9 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
 
     attempt += 1;
     const current = attempt;
-    staleSeat = status === 'seatLost' && reason === 'proofFailed' ? seat : null;
+    // A seat another tab took over is that tab's to keep.
+    const keptByOtherTab = status === 'seatLost' && reason === 'replaced';
+    if (seat !== null && seat.code === code && !keptByOtherTab) staleSeat = seat;
     seat = null;
     joining = { code, name };
     store.setState({
@@ -554,12 +561,12 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
   }
 
   function retry(): void {
-    const { status, reason } = store.getState();
+    const { status } = store.getState();
     if (status === 'reconnecting') {
       void tryNow();
       return;
     }
-    if (status === 'roomClosed' && reason !== 'hostClosed' && seat !== null) beginRecovery(seat);
+    if (status === 'roomClosed' && seat !== null) beginRecovery(seat);
   }
 
   function offersFor(code: RoomCode): readonly SeatOffer[] {
@@ -573,6 +580,17 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     if (status === 'connecting' || status === 'connected' || status === 'reconnecting') return;
     const claimed = seats.claim(code, playerId);
     if (claimed.success) beginRecovery(toSeat(claimed.data));
+  }
+
+  function leave(): void {
+    const mine = seat ?? loadOwnSeat();
+    if (mine !== null) seats?.remove(mine.code, mine.playerId);
+    close();
+  }
+
+  function loadOwnSeat(): Seat | null {
+    const saved = seats?.loadMine();
+    return saved?.success === true ? toSeat(saved.data) : null;
   }
 
   function close(): void {
@@ -595,8 +613,8 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     });
   }
 
-  const mine = seats?.loadMine();
-  if (mine?.success === true) beginRecovery(toSeat(mine.data));
+  const resumable = loadOwnSeat();
+  if (resumable !== null) beginRecovery(resumable);
 
   return store;
 }

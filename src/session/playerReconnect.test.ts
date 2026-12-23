@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlayerMessage } from '../domain/protocol';
+import type { HostMessage, PlayerMessage } from '../domain/protocol';
 import { err, ok, type Result } from '../domain/result';
 import type { PlayerTransport, Transport } from '../domain/transport';
-import type { PlayerId, RoomCode } from '../domain/types';
+import type { PlayerId, RoomCode, RoomState } from '../domain/types';
 import { createFakeCrypto, createFakeRandom, createMemoryStore } from '../recovery/fakePorts';
 import type { MemoryStore } from '../recovery/fakePorts';
 import type { ProofCrypto } from '../recovery/ports';
-import { createPlayerSeats, type PlayerSeats } from '../recovery/savedSessions';
+import { createPlayerSeats, SAVE_MAX_AGE_MS, type PlayerSeats } from '../recovery/savedSessions';
 import { createFakeNetwork, type FakeNetwork } from '../transport/fakeTransport';
 import { createHostStore, HEARTBEAT_LIMIT_MS, type HostStore } from './hostStore';
 import {
@@ -72,13 +72,22 @@ type TabOptions = {
   readonly crypto?: ProofCrypto;
   readonly delayMs?: number;
   readonly jitter?: () => number;
+  readonly holdJoin?: Promise<void>;
+  readonly spoilProofs?: number;
 };
 
-function trace(transport: Transport, stats: Stats): Transport {
+type Hooks = {
+  readonly holdJoin?: Promise<void> | undefined;
+  readonly spoilProofs?: number | undefined;
+};
+
+function trace(transport: Transport, stats: Stats, hooks: Hooks = {}): Transport {
+  let spoilLeft = hooks.spoilProofs ?? 0;
   return {
     host: transport.host,
     join: async (code) => {
       stats.joins += 1;
+      await hooks.holdJoin;
       stats.inFlight += 1;
       stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
       const result = await transport.join(code);
@@ -91,6 +100,11 @@ function trace(transport: Transport, stats: Stats): Transport {
         ...result.data,
         send: (message) => {
           stats.sent.push(message);
+          if (message.type === 'rejoinProof' && spoilLeft > 0) {
+            spoilLeft -= 1;
+            result.data.send({ type: 'rejoinProof', proof: OTHER_SECRET });
+            return;
+          }
           result.data.send(message);
         },
         close: () => {
@@ -121,7 +135,10 @@ function openTab(network: FakeNetwork, browser: Browser, options: TabOptions): T
     clock: () => Date.now(),
   });
   const delayMs = options.delayMs ?? 0;
-  const transport = trace(network.createTransport({ peerId: options.peerId, delayMs }), stats);
+  const transport = trace(network.createTransport({ peerId: options.peerId, delayMs }), stats, {
+    holdJoin: options.holdJoin,
+    spoilProofs: options.spoilProofs,
+  });
   const store = createPlayerStore({
     transport,
     clock: () => Date.now(),
@@ -506,7 +523,7 @@ describe('player reconnect', () => {
       expect(reloaded.store.getState().graceEndsAt).toBeGreaterThan(Date.now() + 100_000);
     });
 
-    it('goes straight to room closed when the host closes the room, and forgets the seat', async () => {
+    it('goes straight to room closed when the host closes the room, and keeps the seat', async () => {
       const network = createFakeNetwork();
       const host = await openHost(network);
       const browser = newBrowser();
@@ -516,13 +533,13 @@ describe('player reconnect', () => {
       await settle(2_000);
 
       expect(ann.store.getState()).toMatchObject({ status: 'roomClosed', reason: 'hostClosed' });
-      expect(ann.seats.loadMine()).toMatchObject({ success: false });
+      expect(ann.seats.loadMine()).toMatchObject({ success: true });
       expect(ann.stats.joins).toBe(1);
     });
   });
 
   describe('answers that end the retries', () => {
-    it('shows seat gone when the host removed the player, and forgets the seat', async () => {
+    it('shows seat gone when the host removed the player, and keeps the saved seat', async () => {
       const network = createFakeNetwork();
       const host = await openHost(network);
       const browser = newBrowser();
@@ -538,8 +555,8 @@ describe('player reconnect', () => {
       await settle(3_000);
 
       expect(reborn.store.getState()).toMatchObject({ status: 'seatLost', reason: 'seatGone' });
-      expect(reborn.seats.loadMine()).toMatchObject({ success: false });
-      expect(expectOk(reborn.seats.listOffers())).toEqual([]);
+      expect(reborn.seats.loadMine()).toMatchObject({ success: true });
+      expect(expectOk(reborn.seats.listOffers())).toHaveLength(1);
       const joins = reborn.stats.joins;
       await settle(60_000);
       expect(reborn.stats.joins).toBe(joins);
@@ -556,7 +573,123 @@ describe('player reconnect', () => {
       await settle(3_000);
 
       expect(ann.store.getState()).toMatchObject({ status: 'seatLost', reason: 'seatGone' });
-      expect(ann.seats.loadMine()).toMatchObject({ success: false });
+      expect(ann.seats.loadMine()).toMatchObject({ success: true });
+    });
+
+    it('lets a claim try a kept seat again, and may get the same answer', async () => {
+      const network = createFakeNetwork();
+      const first = await openHost(network);
+      const browser = newBrowser();
+      const ann = await seat(network, browser, 'Ann');
+      first.getState().close();
+      await settle(100);
+      await openHost(network);
+      await settle(3_000);
+      expect(ann.store.getState().reason).toBe('seatGone');
+      const joins = ann.stats.joins;
+
+      ann.store.getState().claimSeat(CODE, 'player-1' as PlayerId);
+      await settle(3_000);
+
+      expect(ann.stats.joins).toBe(joins + 1);
+      expect(ann.store.getState()).toMatchObject({ status: 'seatLost', reason: 'seatGone' });
+      expect(ann.seats.loadMine()).toMatchObject({ success: true });
+    });
+
+    it('lets a manual try again after the host closed the room try the kept seat', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await seat(network, newBrowser(), 'Ann');
+      host.getState().closeRoom();
+      await settle(2_000);
+      const joins = ann.stats.joins;
+
+      ann.store.getState().retry();
+      await settle(100);
+
+      expect(ann.stats.joins).toBe(joins + 1);
+      expect(ann.store.getState()).toMatchObject({ status: 'reconnecting', reason: 'hostAway' });
+    });
+
+    it('drops a kept seat when a new join to the same room succeeds', async () => {
+      const network = createFakeNetwork();
+      const first = await openHost(network);
+      const browser = newBrowser();
+      const ann = await seat(network, browser, 'Ann');
+      first.getState().close();
+      await settle(100);
+      await openHost(network);
+      await settle(3_000);
+      expect(ann.store.getState().reason).toBe('seatGone');
+
+      await ann.store.getState().join(CODE, 'Anna');
+      await settle(3_000);
+
+      expect(ann.store.getState().status).toBe('connected');
+      expect(expectOk(ann.seats.listOffers(CODE)).map((offer) => offer.name)).toEqual(['Anna']);
+    });
+
+    it('keeps the old seat through a rejected join and drops it at the next success', async () => {
+      const network = createFakeNetwork();
+      const first = await openHost(network);
+      const browser = newBrowser();
+      const ann = await seat(network, browser, 'Ann');
+      first.getState().close();
+      await settle(100);
+      const second = await openHost(network);
+      await settle(3_000);
+      await seat(network, newBrowser(), 'Anna');
+      expect(second.getState().room.players.map((player) => player.name)).toEqual(['Anna']);
+
+      await ann.store.getState().join(CODE, 'Anna');
+      await settle(3_000);
+      expect(ann.store.getState().joinError).toBe('nameTaken');
+      expect(expectOk(ann.seats.listOffers(CODE))).toHaveLength(1);
+
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      expect(expectOk(ann.seats.listOffers(CODE)).map((offer) => offer.name)).toEqual(['Ann']);
+    });
+
+    it('leaves a seat another tab took over in storage when this tab joins again', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const first = await seat(network, browser, 'Ann');
+      const second = openTab(network, browser, { peerId: 'ann-tab-2' });
+      second.store.getState().claimSeat(CODE, 'player-1' as PlayerId);
+      await settle(3_000);
+      expect(first.store.getState().reason).toBe('replaced');
+
+      await first.store.getState().join(CODE, 'Bea');
+      await settle(3_000);
+
+      expect(first.store.getState().status).toBe('connected');
+      expect(
+        expectOk(second.seats.listOffers(CODE))
+          .map((offer) => offer.name)
+          .sort(),
+      ).toEqual(['Ann', 'Bea']);
+    });
+
+    it('lets a saved seat expire without a trace', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      ann.store.getState().close();
+      await settle(100);
+
+      await settle(SAVE_MAX_AGE_MS + 1_000);
+      const reborn = openTab(network, browser, { peerId: 'ann-2', session });
+      await settle(1_000);
+
+      expect(reborn.store.getState().status).toBe('idle');
+      expect(reborn.stats.joins).toBe(0);
+      expect(expectOk(reborn.seats.listOffers())).toEqual([]);
     });
 
     it('stops with proof failed when the saved secret is wrong, keeping the saved seat', async () => {
@@ -703,6 +836,24 @@ describe('player reconnect', () => {
       expect(first.stats.open).toBe(0);
       expect(presenceOf(host, 'Ann')).toBe('connected');
       expect(first.seats.loadMine()).toMatchObject({ success: true });
+    });
+
+    it('ignores a claim while it is connected or reconnecting', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await seat(network, newBrowser(), 'Ann');
+
+      ann.store.getState().claimSeat(CODE, 'player-1' as PlayerId);
+      await settle(3_000);
+      expect(ann.stats.joins).toBe(1);
+      expect(status(ann)).toBe('connected');
+
+      host.getState().close();
+      await settle(100);
+      expect(status(ann)).toBe('reconnecting');
+      const joins = ann.stats.joins;
+      ann.store.getState().claimSeat(CODE, 'player-1' as PlayerId);
+      expect(ann.stats.joins).toBe(joins);
     });
 
     it('ignores a claim for a seat it was never offered', async () => {
@@ -859,6 +1010,162 @@ describe('player reconnect', () => {
     });
   });
 
+  describe('leaving', () => {
+    it('forgets the seat, the tab marker and every timer', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      host.getState().close();
+      await settle(100);
+      expect(status(ann)).toBe('reconnecting');
+
+      ann.store.getState().leave();
+      await settle(RECONNECT_GRACE_MS);
+
+      expect(ann.store.getState()).toMatchObject({ status: 'idle', reason: null, room: null });
+      expect(ann.seats.loadMine()).toMatchObject({ success: false });
+      expect(expectOk(ann.seats.listOffers())).toEqual([]);
+      expect(ann.stats.open).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      const reloaded = openTab(network, browser, { peerId: 'ann-2', session });
+      await settle(1_000);
+      expect(reloaded.stats.joins).toBe(0);
+    });
+
+    it('forgets a seat that was lost or closed, not only a live one', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const ann = await seat(network, newBrowser(), 'Ann');
+      host.getState().closeRoom();
+      await settle(2_000);
+      expect(ann.store.getState().reason).toBe('hostClosed');
+
+      ann.store.getState().leave();
+
+      expect(ann.seats.loadMine()).toMatchObject({ success: false });
+      expect(expectOk(ann.seats.listOffers())).toEqual([]);
+      expect(status(ann)).toBe('idle');
+    });
+
+    it('forgets only its own seat', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const ann = await seat(network, browser, 'Ann');
+      const bob = await seat(network, browser, 'Bob');
+
+      ann.store.getState().leave();
+
+      expect(expectOk(bob.seats.listOffers(CODE)).map((offer) => offer.name)).toEqual(['Bob']);
+    });
+
+    it('keeps the seat when the store is only closed', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const ann = await seat(network, newBrowser(), 'Ann');
+
+      ann.store.getState().close();
+
+      expect(ann.seats.loadMine()).toMatchObject({ success: true });
+    });
+  });
+
+  describe('a refused proof', () => {
+    it('is tried once more with a fresh challenge before it is final', async () => {
+      const network = createFakeNetwork();
+      const host = await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      ann.store.getState().close();
+      await settle(100);
+
+      const reborn = openTab(network, browser, { peerId: 'ann-2', session, spoilProofs: 1 });
+      await settle(10_000);
+
+      expect(reborn.store.getState()).toMatchObject({ status: 'connected', reason: null });
+      expect(reborn.stats.joins).toBe(2);
+      expect(reborn.stats.maxOpen).toBe(1);
+      expect(presenceOf(host, 'Ann')).toBe('connected');
+    });
+
+    it('is final when it is refused twice in a row', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      ann.store.getState().close();
+      await settle(100);
+
+      const reborn = openTab(network, browser, { peerId: 'ann-2', session, spoilProofs: 2 });
+      await settle(10_000);
+
+      expect(reborn.store.getState()).toMatchObject({ status: 'seatLost', reason: 'proofFailed' });
+      expect(reborn.stats.joins).toBe(2);
+      expect(reborn.stats.open).toBe(0);
+      await settle(RECONNECT_GRACE_MS);
+      expect(reborn.stats.joins).toBe(2);
+    });
+
+    it('gets a new allowance in a new recovery', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      ann.store.getState().close();
+      await settle(100);
+      const reborn = openTab(network, browser, { peerId: 'ann-2', session, spoilProofs: 4 });
+      await settle(10_000);
+      expect(reborn.store.getState().reason).toBe('proofFailed');
+
+      reborn.store.getState().claimSeat(CODE, 'player-1' as PlayerId);
+      await settle(10_000);
+
+      expect(reborn.store.getState()).toMatchObject({ status: 'seatLost', reason: 'proofFailed' });
+      expect(reborn.stats.joins).toBe(4);
+    });
+  });
+
+  describe('late results', () => {
+    it('does not revive a session whose grace period ended while a join was pending', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const browser = newBrowser();
+      const session = createMemoryStore();
+      const ann = openTab(network, browser, { peerId: 'ann', session });
+      await ann.store.getState().join(CODE, 'Ann');
+      await settle(3_000);
+      ann.store.getState().close();
+      await settle(100);
+      let release: () => void = () => undefined;
+      const holdJoin = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      const reborn = openTab(network, browser, { peerId: 'ann-2', session, holdJoin });
+      await settle(RECONNECT_GRACE_MS + 1_000);
+      expect(reborn.store.getState().status).toBe('roomClosed');
+      release();
+      await settle(5_000);
+
+      expect(reborn.store.getState().status).toBe('roomClosed');
+      expect(reborn.stats.open).toBe(0);
+      expect(reborn.stats.sent).toEqual([]);
+    });
+  });
+
   describe('closing', () => {
     it('clears every timer and stops retrying', async () => {
       const network = createFakeNetwork();
@@ -915,6 +1222,130 @@ describe('player reconnect', () => {
 
       host.getState().close();
       expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('with a scripted host', () => {
+    type Line = {
+      readonly sent: PlayerMessage[];
+      readonly receive: (message: HostMessage) => void;
+      readonly drop: () => void;
+    };
+
+    const TOKEN = 'T'.repeat(43);
+    const armedRoom: RoomState = {
+      code: CODE,
+      players: [{ id: 'p1' as PlayerId, name: 'Ann', score: 0, presence: 'connected' }],
+      started: true,
+      opening: 1,
+      barred: [],
+      lastJudgment: null,
+      phase: 'armed',
+      armedAt: 0,
+      candidates: [],
+    };
+
+    function scripted(proofCrypto: ProofCrypto = crypto) {
+      const lines: Line[] = [];
+      const transport: Transport = {
+        host: () => Promise.reject(new Error('not a host')),
+        join: async () => {
+          const messageHandlers: ((message: HostMessage) => void)[] = [];
+          const dropHandlers: (() => void)[] = [];
+          const line: Line = {
+            sent: [],
+            receive: (message) => {
+              for (const handler of messageHandlers) handler(message);
+            },
+            drop: () => {
+              for (const handler of dropHandlers) handler();
+            },
+          };
+          lines.push(line);
+          return ok({
+            send: (message) => {
+              line.sent.push(message);
+            },
+            onMessage: (handler) => {
+              messageHandlers.push(handler);
+              return () => undefined;
+            },
+            onDisconnected: (handler) => {
+              dropHandlers.push(handler);
+              return () => undefined;
+            },
+            close: () => undefined,
+          });
+        },
+      };
+      const seats = createPlayerSeats({
+        local: createMemoryStore(),
+        session: createMemoryStore(),
+        clock: () => Date.now(),
+      });
+      const store = createPlayerStore({
+        transport,
+        clock: () => Date.now(),
+        seats,
+        crypto: proofCrypto,
+        jitter: () => 0.5,
+      });
+      return { store, lines };
+    }
+
+    async function seatedAndDropped(proofCrypto?: ProofCrypto) {
+      const session = scripted(proofCrypto);
+      await session.store.getState().join(CODE, 'Ann');
+      const first = session.lines[0];
+      first?.receive({ type: 'joinAccepted', playerId: 'p1' as PlayerId });
+      first?.receive({ type: 'seatGranted', seatSecret: TOKEN });
+      first?.receive({ type: 'snapshot', state: armedRoom });
+      first?.drop();
+      await settle(0);
+      return { ...session, second: session.lines[1] };
+    }
+
+    it('sends no press while the handshake is under way', async () => {
+      const { store, second } = await seatedAndDropped();
+      expect(store.getState()).toMatchObject({ status: 'reconnecting', room: armedRoom });
+      expect(second?.sent.map((message) => message.type)).toEqual(['rejoin']);
+
+      store.getState().buzz();
+
+      expect(second?.sent.filter((message) => message.type === 'buzz')).toEqual([]);
+      expect(store.getState().pressedOpening).toBeNull();
+    });
+
+    it('tries again at once when the link ends during the handshake', async () => {
+      const { store, lines, second } = await seatedAndDropped();
+
+      second?.drop();
+      await settle(1_000);
+
+      expect(store.getState()).toMatchObject({ status: 'reconnecting', reason: 'hostUnreachable' });
+      expect(lines).toHaveLength(3);
+    });
+
+    it('ignores a proof that finishes after the seat was lost', async () => {
+      let finish: () => void = () => undefined;
+      const slow: ProofCrypto = {
+        hmac: () =>
+          new Promise((resolve) => {
+            finish = () => {
+              resolve(err('cryptoUnavailable'));
+            };
+          }),
+      };
+      const { store, second } = await seatedAndDropped(slow);
+      second?.receive({ type: 'rejoinChallenge', challenge: TOKEN });
+      second?.receive({ type: 'playerRemoved' });
+      expect(store.getState()).toMatchObject({ status: 'seatLost', reason: 'seatGone' });
+
+      finish();
+      await settle(0);
+
+      expect(store.getState()).toMatchObject({ status: 'seatLost', reason: 'seatGone' });
+      expect(second?.sent.map((message) => message.type)).toEqual(['rejoin']);
     });
   });
 });

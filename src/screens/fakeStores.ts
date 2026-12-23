@@ -78,6 +78,7 @@ export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
     join: vi.fn(async () => undefined),
     buzz: vi.fn(),
     close: vi.fn(),
+    leave: vi.fn(),
     retry: vi.fn(),
     offersFor: vi.fn(() => []),
     claimSeat: vi.fn(),
