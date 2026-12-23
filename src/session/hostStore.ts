@@ -11,10 +11,13 @@ import {
   trustedRoundTrip,
   type SyncSample,
 } from '../domain/clockSync';
-import { err, type Result } from '../domain/result';
+import { err, ok, type Result } from '../domain/result';
 import { createBrowserCrypto, createBrowserRandom } from '../recovery/browserPorts';
 import type { ProofCrypto, SecureRandom } from '../recovery/ports';
 import { generateToken, verifyProof } from '../recovery/seatProof';
+import type { HostRoomData } from '../recovery/savedSessions';
+import type { LockHandle } from '../recovery/ports';
+import { loadResumableRoom, type HostRecovery, type ResumeError } from './hostRecovery';
 import { checkJoin, createRoom, reduceRoom } from '../domain/reducer';
 import type { HostTransport, Transport, TransportError, Unsubscribe } from '../domain/transport';
 import {
@@ -38,10 +41,20 @@ export const CHALLENGE_LIFETIME_MS = 15_000;
 export const MAX_FAILED_REJOINS = 3;
 
 export type HostStatus = 'opening' | 'open' | 'failed' | 'closed';
+// off: nothing is saved (no recovery, or no locks). failing: the last save did not work.
+export type HostPersistence = 'off' | 'saved' | 'failing';
+
+export {
+  planHostStart,
+  type HostRecovery,
+  type HostStartPlan,
+  type ResumeError,
+} from './hostRecovery';
 
 export type HostState = {
   readonly status: HostStatus;
   readonly error: TransportError | null;
+  readonly persistence: HostPersistence;
   readonly room: RoomState;
   readonly arm: () => void;
   readonly judge: (opening: number, verdict: Judgment['verdict']) => void;
@@ -56,13 +69,30 @@ export type HostState = {
 
 export type HostStore = StoreApi<HostState>;
 
-export type HostStoreDeps = {
+type HostStoreBaseDeps = {
   readonly transport: Transport;
   readonly clock: Clock;
-  readonly code: RoomCode;
   readonly createPlayerId?: () => PlayerId;
   readonly random?: SecureRandom;
   readonly crypto?: ProofCrypto;
+  // Without it the room is not saved and cannot be resumed.
+  readonly recovery?: HostRecovery;
+};
+
+export type HostStoreDeps = HostStoreBaseDeps & { readonly code: RoomCode };
+export type ResumeHostDeps = HostStoreBaseDeps & { readonly recovery: HostRecovery };
+
+type Start =
+  | { readonly kind: 'new'; readonly code: RoomCode }
+  | {
+      readonly kind: 'resumed';
+      readonly data: HostRoomData;
+      readonly lock: LockHandle;
+    };
+
+type Placement = {
+  readonly lock: LockHandle | null;
+  readonly brokerToken: string | undefined;
 };
 
 type PendingChallenge = {
@@ -139,7 +169,31 @@ function judgeBuzz(
 const failedConnection = (): Result<HostTransport, TransportError> => err('connectionFailed');
 
 export function createHostStore(deps: HostStoreDeps): HostStore {
-  const { transport, clock, code } = deps;
+  return buildHostStore(deps, { kind: 'new', code: deps.code });
+}
+
+export async function resumeHostRoom(
+  deps: ResumeHostDeps,
+): Promise<Result<HostStore, ResumeError>> {
+  const { rooms, lock } = deps.recovery;
+  const peeked = loadResumableRoom(rooms);
+  if (!peeked.success) return peeked;
+  const code = peeked.data.state.code;
+  const acquired = await lock.acquire(code);
+  if (!acquired.success)
+    return err(acquired.error === 'held' ? 'openElsewhere' : 'locksUnavailable');
+  // Read again now that no other tab can write: the save may have changed while waiting.
+  const loaded = loadResumableRoom(rooms);
+  if (!loaded.success) {
+    acquired.data.release();
+    return loaded;
+  }
+  return ok(buildHostStore(deps, { kind: 'resumed', data: loaded.data, lock: acquired.data }));
+}
+
+function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
+  const { transport, clock, recovery } = deps;
+  const code = start.kind === 'new' ? start.code : start.data.state.code;
   const createPlayerId = deps.createPlayerId ?? randomPlayerId;
   const random = deps.random ?? createBrowserRandom();
   const proofCrypto = deps.crypto ?? createBrowserCrypto();
@@ -147,7 +201,11 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   const store: HostStore = createStore<HostState>()(() => ({
     status: 'opening',
     error: null,
-    room: createRoom(code),
+    persistence: 'off',
+    room:
+      start.kind === 'new'
+        ? createRoom(code)
+        : reduceRoom(start.data.state, { type: 'roomRestored' }),
     arm,
     judge,
     undoJudgment,
@@ -160,6 +218,10 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   }));
 
   let closed = false;
+  let lockHandle: LockHandle | null = null;
+  let brokerToken: string | undefined;
+  let persisting = false;
+  let ownsSave = start.kind === 'resumed';
   let hostTransport: HostTransport | null = null;
   let unsubscribes: Unsubscribe[] = [];
   let buzzTimer: ReturnType<typeof setTimeout> | null = null;
@@ -171,7 +233,9 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   const pendingEvents: RoomEvent[] = [];
   const playerByPeer = new Map<PeerId, PlayerId>();
   const peerByPlayer = new Map<PlayerId, PeerId>();
-  const secretByPlayer = new Map<PlayerId, string>();
+  const secretByPlayer = new Map<PlayerId, string>(
+    start.kind === 'resumed' ? start.data.seatSecrets : [],
+  );
   const challengeByPeer = new Map<PeerId, PendingChallenge>();
   const lastHeardByPeer = new Map<PeerId, number>();
   const joinDeadlineByPeer = new Map<PeerId, number>();
@@ -201,9 +265,23 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     const next = reduceRoom(current, event);
     if (next !== current) {
       store.setState({ room: next });
+      persist();
       sendSnapshots(next);
     }
     reconcileBuzzWindow();
+  }
+
+  function persist(): void {
+    if (!persisting || recovery === undefined || brokerToken === undefined) return;
+    const { room } = store.getState();
+    const seatSecrets = new Map<PlayerId, string>();
+    for (const player of room.players) {
+      const secret = secretByPlayer.get(player.id);
+      if (secret !== undefined) seatSecrets.set(player.id, secret);
+    }
+    const result = recovery.rooms.save({ state: room, seatSecrets, brokerToken });
+    ownsSave = ownsSave || result.success;
+    store.setState({ persistence: result.success ? 'saved' : 'failing' });
   }
 
   function sendSnapshots(room: RoomState): void {
@@ -538,18 +616,24 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   function closeRoom(): void {
     shutDown((open) => {
       open.closeAfter({ type: 'roomClosed' });
-    });
+    }, true);
   }
 
   function close(): void {
     shutDown((open) => {
       open.close();
-    });
+    }, false);
   }
 
-  function shutDown(endConnections: (open: HostTransport) => void): void {
+  function shutDown(endConnections: (open: HostTransport) => void, deleteSave: boolean): void {
     if (closed) return;
     closed = true;
+    persisting = false;
+    if (deleteSave && recovery !== undefined && ownsSave) {
+      recovery.rooms.clear();
+      recovery.tab.clear();
+    }
+    releaseLock();
     clearBuzzTimer();
     clearInterval(syncTimer);
     clearInterval(heartbeatTimer);
@@ -574,29 +658,79 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     store.setState({ status: 'closed' });
   }
 
-  transport
-    .host(code)
-    .catch(failedConnection)
-    .then((result) => {
-      if (closed) {
-        if (result.success) result.data.close();
-        return;
-      }
-      if (!result.success) {
-        store.setState({ status: 'failed', error: result.error });
-        return;
-      }
-      hostTransport = result.data;
-      unsubscribes = [
-        result.data.onMessage(handleMessage),
-        result.data.onPeerConnected(handleConnected),
-        result.data.onPeerDisconnected(handleDisconnected),
-      ];
-      syncTimer = setInterval(sendPeriodicPings, SYNC_INTERVAL_MS);
-      lastHeartbeatCheckAt = clock();
-      heartbeatTimer = setInterval(checkHeartbeats, HEARTBEAT_CHECK_MS);
-      store.setState({ status: 'open' });
-    });
+  function releaseLock(): void {
+    lockHandle?.release();
+    lockHandle = null;
+  }
+
+  async function place(): Promise<Result<Placement, TransportError>> {
+    if (start.kind === 'resumed') {
+      return ok({ lock: start.lock, brokerToken: start.data.brokerToken });
+    }
+    if (recovery === undefined) return ok({ lock: null, brokerToken: undefined });
+    const acquired = await recovery.lock.acquire(code);
+    if (!acquired.success) {
+      // Another tab of this browser is hosting this code; without locks the room runs unsaved.
+      return acquired.error === 'held'
+        ? err('codeTaken')
+        : ok({ lock: null, brokerToken: undefined });
+    }
+    const token = generateToken(random);
+    if (!token.success) {
+      acquired.data.release();
+      return ok({ lock: null, brokerToken: undefined });
+    }
+    return ok({ lock: acquired.data, brokerToken: token.data });
+  }
+
+  async function begin(): Promise<Result<HostTransport, TransportError>> {
+    let placement: Result<Placement, TransportError>;
+    try {
+      placement = await place();
+    } catch {
+      return failedConnection();
+    }
+    if (!placement.success) return placement;
+    lockHandle = placement.data.lock;
+    brokerToken = placement.data.brokerToken;
+    if (closed) {
+      releaseLock();
+      return failedConnection();
+    }
+    const options = brokerToken === undefined ? undefined : { brokerToken };
+    const hosted = await (
+      options === undefined ? transport.host(code) : transport.host(code, options)
+    ).catch(failedConnection);
+    if (!hosted.success) releaseLock();
+    return hosted;
+  }
+
+  void begin().then((result) => {
+    if (closed) {
+      if (result.success) result.data.close();
+      releaseLock();
+      return;
+    }
+    if (!result.success) {
+      store.setState({ status: 'failed', error: result.error });
+      return;
+    }
+    hostTransport = result.data;
+    unsubscribes = [
+      result.data.onMessage(handleMessage),
+      result.data.onPeerConnected(handleConnected),
+      result.data.onPeerDisconnected(handleDisconnected),
+    ];
+    syncTimer = setInterval(sendPeriodicPings, SYNC_INTERVAL_MS);
+    lastHeartbeatCheckAt = clock();
+    heartbeatTimer = setInterval(checkHeartbeats, HEARTBEAT_CHECK_MS);
+    store.setState({ status: 'open' });
+    if (recovery !== undefined && lockHandle !== null) {
+      recovery.tab.set();
+      persisting = true;
+      persist();
+    }
+  });
 
   return store;
 }

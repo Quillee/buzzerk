@@ -128,6 +128,7 @@ const ignore = () => undefined;
 const hostStore = createStore<HostState>()(() => ({
   status: 'open',
   error: null,
+  persistence: 'off',
   room: {
     code: 'WXYZ' as RoomCode,
     players: [],

@@ -85,10 +85,10 @@ export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
   }));
 }
 
-type HostData = Pick<HostState, 'status' | 'error' | 'room'>;
+type HostData = Pick<HostState, 'status' | 'error' | 'persistence' | 'room'>;
 
 export function createFakeHostStore(data: Partial<HostData> = {}) {
-  const defaults: HostData = { status: 'open', error: null, room: idleRoom() };
+  const defaults: HostData = { status: 'open', error: null, persistence: 'off', room: idleRoom() };
   return createStore<HostState>()(() => ({
     ...defaults,
     ...data,

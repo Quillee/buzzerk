@@ -105,7 +105,9 @@ function matchesPlayers(state: RoomState, secrets: ReadonlyMap<PlayerId, string>
   );
 }
 
-export function createHostRoomSave(dependencies: Dependencies): Save<HostRoomData> {
+export type HostRoomSave = Save<HostRoomData>;
+
+export function createHostRoomSave(dependencies: Dependencies): HostRoomSave {
   return createSave<HostRoomData>(
     HOST_ROOM_KEY,
     dependencies,
