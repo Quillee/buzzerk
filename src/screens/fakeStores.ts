@@ -84,6 +84,7 @@ export function createFakeHostStore(data: Partial<HostData> = {}) {
     undoJudgment: vi.fn(),
     endQuestion: vi.fn(),
     endGame: vi.fn(),
+    removePlayer: vi.fn(),
     startNewGame: vi.fn(),
     closeRoom: vi.fn(),
     close: vi.fn(),

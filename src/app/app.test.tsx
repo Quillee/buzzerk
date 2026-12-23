@@ -327,7 +327,7 @@ describe('screen focus and titles', () => {
 });
 
 describe('joining', () => {
-  it('removes a player from the host list when the player leaves the join route', async () => {
+  it('marks a player away on the host list when the player leaves the join route', async () => {
     const network = createFakeNetwork();
     const hostStore = createHostStore({
       transport: network.createTransport(),
@@ -346,12 +346,12 @@ describe('joining', () => {
     await player.router.navigate({ to: '/' });
 
     await waitFor(() => {
-      expect(hostStore.getState().room.players).toHaveLength(0);
+      expect(hostStore.getState().room.players.map((entry) => entry.presence)).toEqual(['away']);
     });
     hostStore.getState().close();
   });
 
-  it('removes a player from the host list when the player page hides', async () => {
+  it('marks a player away on the host list when the player page hides', async () => {
     const network = createFakeNetwork();
     const hostStore = createHostStore({
       transport: network.createTransport(),
@@ -370,7 +370,7 @@ describe('joining', () => {
     window.dispatchEvent(new Event('pagehide'));
 
     await waitFor(() => {
-      expect(hostStore.getState().room.players).toHaveLength(0);
+      expect(hostStore.getState().room.players.map((entry) => entry.presence)).toEqual(['away']);
     });
     hostStore.getState().close();
   });

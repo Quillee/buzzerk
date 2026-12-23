@@ -21,6 +21,7 @@ import type { Clock } from './clock';
 import {
   BUZZ_LATENCY_MARGIN_MS,
   createHostStore,
+  HEARTBEAT_LIMIT_MS,
   PING_RETRY_MS,
   SYNC_INTERVAL_MS,
   UNJOINED_PEER_TIMEOUT_MS,
@@ -454,7 +455,7 @@ describe('session stores', () => {
       expect(host.getState().room.players.map((player) => player.name)).toEqual(['Ann']);
     });
 
-    it('removes a player who leaves', async () => {
+    it('marks a player who leaves as away and keeps the seat', async () => {
       const network = createFakeNetwork();
       const host = openHost(network);
       await settle(0);
@@ -463,8 +464,14 @@ describe('session stores', () => {
 
       ann.getState().close();
       await settle(10);
-      expect(host.getState().room.players.map((player) => player.name)).toEqual(['Bob']);
-      expect(bob.getState().room?.players.map((player) => player.name)).toEqual(['Bob']);
+      const seats = (room: RoomState | null | undefined) =>
+        room?.players.map((player) => [player.name, player.presence]);
+      const expected = [
+        ['Ann', 'away'],
+        ['Bob', 'connected'],
+      ];
+      expect(seats(host.getState().room)).toEqual(expected);
+      expect(seats(bob.getState().room)).toEqual(expected);
     });
 
     it('goes hostGone when the host closes and keeps the last room', async () => {
@@ -727,6 +734,7 @@ describe('session stores', () => {
       await settle(50);
       ann.getState().close();
       await settle(10);
+      host.getState().removePlayer(idOf(host, 'Ann'));
       bob.getState().buzz();
 
       await settle(149);
@@ -1321,6 +1329,7 @@ describe('session stores', () => {
       host.getState().arm();
       ann.getState().close();
       await settle(10);
+      host.getState().removePlayer(idOf(host, 'Ann'));
       expect(host.getState().room).toMatchObject({ phase: 'idle', players: [] });
     });
 
@@ -1726,8 +1735,10 @@ describe('session stores', () => {
       await settle(BUZZ_WINDOW_MS + 10);
       expect(host.getState().room).toMatchObject({ phase: 'armed', opening: 2, candidates: [] });
 
+      const cheatId = idOf(host, 'Cheat');
       cheat.transport.close();
       await settle(10);
+      host.getState().removePlayer(cheatId);
       const returned = await pongingPlayer(network, 'Cheat');
       await settle(3_000);
       press(returned);
@@ -1789,8 +1800,10 @@ describe('session stores', () => {
       host.getState().arm();
       await settle(0);
       await winBuzz(host, ann);
+      const annId = idOf(host, 'Ann');
       ann.getState().close();
       await settle(10);
+      host.getState().removePlayer(annId);
       host.getState().judge(1, 'correct');
       await settle(10);
       expect(bob.getState().room).toMatchObject({ phase: 'idle', lastJudgment: null, barred: [] });
@@ -1808,7 +1821,10 @@ describe('session stores', () => {
       await answerWrongly(host, ann);
       bob.getState().buzz();
       await settle(10);
+      const bobId = idOf(host, 'Bob');
       bob.getState().close();
+      await settle(10);
+      host.getState().removePlayer(bobId);
       await settle(10);
       // Kept so that the host can still undo the judgment.
       const { playerId } = ann.getState();
@@ -1866,7 +1882,11 @@ describe('session stores', () => {
       await winBuzz(host, ann);
       host.getState().judge(1, 'correct');
       host.getState().endGame();
+      const annId = idOf(host, 'Ann');
+      const bobId = idOf(host, 'Bob');
       ann.getState().close();
+      await settle(10);
+      host.getState().removePlayer(annId);
       await settle(10);
       const standings = [
         { name: 'Ann', score: 1 },
@@ -1875,6 +1895,7 @@ describe('session stores', () => {
       expect(bob.getState().room).toMatchObject({ phase: 'over', standings });
       bob.getState().close();
       await settle(10);
+      host.getState().removePlayer(bobId);
       expect(host.getState().room).toMatchObject({ phase: 'over', players: [], standings });
     });
 
@@ -2224,13 +2245,16 @@ describe('session stores', () => {
 
       expect(host.getState().room).toEqual({
         code: CODE,
-        players: [{ id: 'b', name: 'Bob', score: 0, presence: 'connected' }],
+        players: [
+          { id: 'a', name: 'Ann', score: 0, presence: 'away' },
+          { id: 'b', name: 'Bob', score: 0, presence: 'connected' },
+        ],
         started: true,
         opening: 1,
         barred: [],
         lastJudgment: null,
-        phase: 'idle',
-        interrupted: false,
+        phase: 'locked',
+        winnerId: 'a',
       });
       const lastForB = stub.sent.filter((entry) => entry.peer === 'b').at(-1);
       expect(lastForB?.message).toEqual({ type: 'snapshot', state: host.getState().room });
@@ -2548,7 +2572,7 @@ describe('session stores', () => {
         },
       });
       await settle(4 * SYNC_INTERVAL_MS + 10);
-      expect(pingedAt).toHaveLength(21);
+      expect(pingedAt).toHaveLength(HEARTBEAT_LIMIT_MS / PING_RETRY_MS + 1);
       const gaps = pingedAt.slice(1).map((at, index) => at - (pingedAt[index] ?? at));
       expect(new Set(gaps)).toEqual(new Set([PING_RETRY_MS]));
 
@@ -2557,7 +2581,7 @@ describe('session stores', () => {
       const timers = vi.getTimerCount();
       await settle(3 * PING_RETRY_MS);
       expect(vi.getTimerCount()).toBe(timers);
-      expect(timers).toBe(1);
+      expect(timers).toBe(2);
     });
 
     it('measures a late answer against its own ping on a link slower than the retry', async () => {
@@ -2613,7 +2637,10 @@ describe('session stores', () => {
       stub.connect('a');
       await settle(UNJOINED_PEER_TIMEOUT_MS - 1);
       stub.receive('a', { type: 'join', name: 'Ann' });
-      await settle(2 * UNJOINED_PEER_TIMEOUT_MS);
+      for (let second = 0; second < (2 * UNJOINED_PEER_TIMEOUT_MS) / 1_000; second += 1) {
+        await settle(1_000);
+        answerPings(stub, 'a');
+      }
       expect(stub.droppedByHost).toEqual([]);
     });
 
@@ -2648,7 +2675,7 @@ describe('session stores', () => {
       answerPings(stub, 'a');
       host.getState().arm();
       stub.receive('a', { type: 'buzz', clientAt: Date.now(), opening: openingOf(host) });
-      expect(vi.getTimerCount()).toBe(4);
+      expect(vi.getTimerCount()).toBe(5);
       host.getState().close();
       expect(vi.getTimerCount()).toBe(0);
     });

@@ -143,6 +143,7 @@ const hostStore = createStore<HostState>()(() => ({
   undoJudgment: ignore,
   endQuestion: ignore,
   endGame: ignore,
+  removePlayer: ignore,
   startNewGame: ignore,
   closeRoom: ignore,
   close: ignore,

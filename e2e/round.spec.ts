@@ -16,7 +16,7 @@ const PHONE: BrowserContextOptions = {
   reducedMotion: 'reduce',
 };
 const ROOM_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
-const DISCONNECT_TIMEOUT_MS = 45_000;
+const DISCONNECT_NOTICE_MS = 5_000;
 const JOIN_RESULT_TIMEOUT_MS = 15_000;
 
 const openedPages: Page[] = [];
@@ -152,8 +152,7 @@ test.describe('round', () => {
     await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
   });
 
-  test('a player closing their tab disappears from the host list', async ({ browser }) => {
-    test.setTimeout(DISCONNECT_TIMEOUT_MS + 45_000);
+  test('a player closing their tab stays on the host list as an away seat', async ({ browser }) => {
     const { host, code } = await hostRoom(browser);
     const ada = await openPage(browser, PHONE);
     await joinFromLanding(ada, code, 'Ada');
@@ -163,11 +162,9 @@ test.describe('round', () => {
     await expect(ben.getByText('Waiting for the host')).toBeVisible();
     await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
 
-    const startedAt = Date.now();
     await ada.close({ runBeforeUnload: false });
-    await expect(playerNames(host)).toHaveText(['Ben'], { timeout: DISCONNECT_TIMEOUT_MS });
-    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-    console.log(`player tab close reached the host list after ${seconds} s`);
+    await host.waitForTimeout(DISCONNECT_NOTICE_MS);
+    await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
   });
 
   test('the host navigating away shows players Host disconnected', async ({ browser }) => {

@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { PlayerMessage } from '../domain/protocol';
+import type { PlayerMessage, RejoinError } from '../domain/protocol';
 import {
   boundBuzzTime,
   computeOffset,
@@ -12,6 +12,9 @@ import {
   type SyncSample,
 } from '../domain/clockSync';
 import { err, type Result } from '../domain/result';
+import { createBrowserCrypto, createBrowserRandom } from '../recovery/browserPorts';
+import type { ProofCrypto, SecureRandom } from '../recovery/ports';
+import { generateToken, verifyProof } from '../recovery/seatProof';
 import { checkJoin, createRoom, reduceRoom } from '../domain/reducer';
 import type { HostTransport, Transport, TransportError, Unsubscribe } from '../domain/transport';
 import {
@@ -29,6 +32,9 @@ export const BUZZ_LATENCY_MARGIN_MS = 100;
 export const SYNC_INTERVAL_MS = 5_000;
 export const PING_RETRY_MS = 1_000;
 export const UNJOINED_PEER_TIMEOUT_MS = 15_000;
+export const HEARTBEAT_LIMIT_MS = 12_000;
+export const HEARTBEAT_CHECK_MS = 1_000;
+export const CHALLENGE_LIFETIME_MS = 15_000;
 
 export type HostStatus = 'opening' | 'open' | 'failed' | 'closed';
 
@@ -41,6 +47,7 @@ export type HostState = {
   readonly undoJudgment: (opening: number) => void;
   readonly endQuestion: () => void;
   readonly endGame: () => void;
+  readonly removePlayer: (playerId: PlayerId) => void;
   readonly startNewGame: () => void;
   readonly closeRoom: () => void;
   readonly close: () => void;
@@ -53,6 +60,14 @@ export type HostStoreDeps = {
   readonly clock: Clock;
   readonly code: RoomCode;
   readonly createPlayerId?: () => PlayerId;
+  readonly random?: SecureRandom;
+  readonly crypto?: ProofCrypto;
+};
+
+type PendingChallenge = {
+  readonly playerId: PlayerId;
+  readonly challenge: string;
+  readonly timer: ReturnType<typeof setTimeout>;
 };
 
 type PendingPing = { readonly pingId: number; readonly sentAt: number };
@@ -125,6 +140,8 @@ const failedConnection = (): Result<HostTransport, TransportError> => err('conne
 export function createHostStore(deps: HostStoreDeps): HostStore {
   const { transport, clock, code } = deps;
   const createPlayerId = deps.createPlayerId ?? randomPlayerId;
+  const random = deps.random ?? createBrowserRandom();
+  const proofCrypto = deps.crypto ?? createBrowserCrypto();
 
   const store: HostStore = createStore<HostState>()(() => ({
     status: 'opening',
@@ -135,6 +152,7 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     undoJudgment,
     endQuestion,
     endGame,
+    removePlayer,
     startNewGame,
     closeRoom,
     close,
@@ -145,10 +163,16 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   let unsubscribes: Unsubscribe[] = [];
   let buzzTimer: ReturnType<typeof setTimeout> | null = null;
   let syncTimer: ReturnType<typeof setInterval> | undefined;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  let lastHeartbeatCheckAt = 0;
   let nextPingId = 0;
   let draining = false;
   const pendingEvents: RoomEvent[] = [];
   const playerByPeer = new Map<PeerId, PlayerId>();
+  const peerByPlayer = new Map<PlayerId, PeerId>();
+  const secretByPlayer = new Map<PlayerId, string>();
+  const challengeByPeer = new Map<PeerId, PendingChallenge>();
+  const lastHeardByPeer = new Map<PeerId, number>();
   const syncByPeer = new Map<PeerId, PeerSync>();
   const lastViewByPeer = new Map<PeerId, string>();
   const joinTimerByPeer = new Map<PeerId, ReturnType<typeof setTimeout>>();
@@ -261,22 +285,46 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
   }
 
   function handleConnected(peer: PeerId): void {
+    lastHeardByPeer.set(peer, clock());
     startJoinTimer(peer);
     sendPing(peer, { samples: [], pending: [], offset: null, restartedAt: null });
   }
 
-  function handleDisconnected(peer: PeerId): void {
+  function forgetPeer(peer: PeerId): PlayerId | undefined {
     clearJoinTimer(peer);
     clearPingTimer(peer);
+    clearChallenge(peer);
     syncByPeer.delete(peer);
     lastViewByPeer.delete(peer);
+    lastHeardByPeer.delete(peer);
     const playerId = playerByPeer.get(peer);
     playerByPeer.delete(peer);
+    if (playerId !== undefined && peerByPlayer.get(playerId) === peer) {
+      peerByPlayer.delete(playerId);
+    }
+    return playerId;
+  }
+
+  function handleDisconnected(peer: PeerId): void {
+    const playerId = forgetPeer(peer);
     if (playerId === undefined) return;
-    dispatch({ type: 'playerLeft', playerId });
+    dispatch({ type: 'playerAway', playerId });
+  }
+
+  function clearChallenge(peer: PeerId): void {
+    const pending = challengeByPeer.get(peer);
+    if (pending === undefined) return;
+    clearTimeout(pending.timer);
+    challengeByPeer.delete(peer);
+  }
+
+  function rejectRejoin(peer: PeerId, reason: RejoinError): void {
+    hostTransport?.send(peer, { type: 'rejoinRejected', reason });
+    if (lastHeardByPeer.has(peer) && !playerByPeer.has(peer)) startJoinTimer(peer);
   }
 
   function handleMessage(peer: PeerId, message: PlayerMessage): void {
+    if (lastHeardByPeer.has(peer)) lastHeardByPeer.set(peer, clock());
     switch (message.type) {
       case 'join':
         handleJoin(peer, message.name);
@@ -288,7 +336,10 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
         handleBuzz(peer, message.clientAt, message.opening);
         return;
       case 'rejoin':
+        handleRejoin(peer, message.playerId);
+        return;
       case 'rejoinProof':
+        handleRejoinProof(peer, message.proof);
         return;
       default: {
         const unreachable: never = message;
@@ -304,13 +355,107 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
       hostTransport?.send(peer, { type: 'joinRejected', reason: checked.error });
       return;
     }
+    const secret = generateToken(random);
+    if (!secret.success) {
+      hostTransport?.disconnect(peer);
+      return;
+    }
     const playerId = createPlayerId();
     clearJoinTimer(peer);
+    clearChallenge(peer);
     playerByPeer.set(peer, playerId);
     hostTransport?.send(peer, { type: 'joinAccepted', playerId });
+    hostTransport?.send(peer, { type: 'seatGranted', seatSecret: secret.data });
     // The send can drop the peer synchronously; joining it now would leave a ghost.
     if (playerByPeer.get(peer) !== playerId) return;
+    secretByPlayer.set(playerId, secret.data);
+    peerByPlayer.set(playerId, peer);
     dispatch({ type: 'playerJoined', player: { id: playerId, name: checked.data } });
+  }
+
+  function handleRejoin(peer: PeerId, playerId: PlayerId): void {
+    if (playerByPeer.has(peer) || challengeByPeer.has(peer)) return;
+    if (!seatExists(playerId)) {
+      rejectRejoin(peer, 'seatGone');
+      return;
+    }
+    const challenge = generateToken(random);
+    if (!challenge.success) {
+      hostTransport?.disconnect(peer);
+      return;
+    }
+    clearJoinTimer(peer);
+    const timer = setTimeout(() => {
+      challengeByPeer.delete(peer);
+      rejectRejoin(peer, 'proofFailed');
+    }, CHALLENGE_LIFETIME_MS);
+    challengeByPeer.set(peer, { playerId, challenge: challenge.data, timer });
+    hostTransport?.send(peer, { type: 'rejoinChallenge', challenge: challenge.data });
+  }
+
+  function seatExists(playerId: PlayerId): boolean {
+    const { room } = store.getState();
+    return secretByPlayer.has(playerId) && room.players.some((player) => player.id === playerId);
+  }
+
+  function handleRejoinProof(peer: PeerId, proof: string): void {
+    if (playerByPeer.has(peer)) return;
+    const pending = challengeByPeer.get(peer);
+    if (pending === undefined) {
+      rejectRejoin(peer, 'proofFailed');
+      return;
+    }
+    clearChallenge(peer);
+    const secret = secretByPlayer.get(pending.playerId);
+    if (secret === undefined) {
+      rejectRejoin(peer, 'seatGone');
+      return;
+    }
+    void verifyProof(proofCrypto, secret, pending.challenge, proof).then((valid) => {
+      finishRejoin(peer, pending.playerId, valid);
+    });
+  }
+
+  function finishRejoin(peer: PeerId, playerId: PlayerId, valid: boolean): void {
+    if (closed || !lastHeardByPeer.has(peer) || playerByPeer.has(peer)) return;
+    if (!valid) {
+      rejectRejoin(peer, 'proofFailed');
+      return;
+    }
+    if (!seatExists(playerId)) {
+      rejectRejoin(peer, 'seatGone');
+      return;
+    }
+    clearJoinTimer(peer);
+    const previous = peerByPlayer.get(playerId);
+    if (previous !== undefined) replaceConnection(previous);
+    playerByPeer.set(peer, playerId);
+    peerByPlayer.set(playerId, peer);
+    dispatch({ type: 'playerBack', playerId });
+    sendSnapshots(store.getState().room);
+  }
+
+  function replaceConnection(peer: PeerId): void {
+    hostTransport?.send(peer, { type: 'seatReplaced' });
+    forgetPeer(peer);
+    hostTransport?.disconnect(peer);
+  }
+
+  function checkHeartbeats(): void {
+    const now = clock();
+    const sinceLastCheck = now - lastHeartbeatCheckAt;
+    lastHeartbeatCheckAt = now;
+    // A stalled or sleeping host did not hear anyone, so the silence proves nothing.
+    if (sinceLastCheck < 0 || sinceLastCheck > HEARTBEAT_CHECK_MS * 3) {
+      for (const peer of lastHeardByPeer.keys()) lastHeardByPeer.set(peer, now);
+      return;
+    }
+    for (const peer of [...playerByPeer.keys()]) {
+      const heardAt = lastHeardByPeer.get(peer);
+      if (heardAt === undefined || now - heardAt <= HEARTBEAT_LIMIT_MS) continue;
+      handleDisconnected(peer);
+      hostTransport?.disconnect(peer);
+    }
   }
 
   function handleSyncPong(peer: PeerId, pingId: number, clientAt: number): void {
@@ -364,6 +509,13 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     dispatchIfOpen({ type: 'gameEnded' });
   }
 
+  function removePlayer(playerId: PlayerId): void {
+    if (store.getState().status !== 'open') return;
+    dispatch({ type: 'playerRemoved', playerId });
+    if (store.getState().room.players.some((player) => player.id === playerId)) return;
+    secretByPlayer.delete(playerId);
+  }
+
   function startNewGame(): void {
     dispatchIfOpen({ type: 'newGameStarted' });
   }
@@ -385,6 +537,12 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
     closed = true;
     clearBuzzTimer();
     clearInterval(syncTimer);
+    clearInterval(heartbeatTimer);
+    for (const pending of challengeByPeer.values()) clearTimeout(pending.timer);
+    challengeByPeer.clear();
+    lastHeardByPeer.clear();
+    peerByPlayer.clear();
+    secretByPlayer.clear();
     for (const timer of joinTimerByPeer.values()) clearTimeout(timer);
     joinTimerByPeer.clear();
     for (const timer of pingTimerByPeer.values()) clearTimeout(timer);
@@ -418,6 +576,8 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
         result.data.onPeerDisconnected(handleDisconnected),
       ];
       syncTimer = setInterval(sendPeriodicPings, SYNC_INTERVAL_MS);
+      lastHeartbeatCheckAt = clock();
+      heartbeatTimer = setInterval(checkHeartbeats, HEARTBEAT_CHECK_MS);
       store.setState({ status: 'open' });
     });
 
