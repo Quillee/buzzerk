@@ -1,0 +1,575 @@
+.win-flash {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--color-accent-win);
+  pointer-events: none;
+  animation: win-flash var(--motion-duration-flash) var(--motion-easing-flash) infinite;
+}
+
+.won-title {
+  color: var(--color-text-primary);
+  transform: rotate(var(--tilt-stamp));
+  animation: won-shake var(--motion-duration-brief) var(--motion-easing-snap) 1;
+}
+
+/* The dark ring separates the red buzzer from the pink flash, which is just as light. */
+.buzzer--slam {
+  box-shadow: 0 0 0 0.5rem var(--color-surface-base);
+  animation: slam var(--motion-duration-slam) var(--motion-easing-snap) 1;
+}
+
+.buzzer--hazard {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--color-state-fail) 0 1.25rem,
+    var(--color-surface-raised) 1.25rem 2.5rem
+  );
+  cursor: not-allowed;
+}
+
+.buzzer--late {
+  background: var(--color-surface-disabled);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.judgment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  width: 100%;
+}
+
+.button--correct,
+.button--incorrect {
+  min-height: 4rem;
+  border-width: 2px;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.button--correct {
+  border-color: var(--color-accent-win);
+  background: var(--color-accent-win);
+}
+
+.button--incorrect {
+  border-color: var(--color-state-fail);
+  background: transparent;
+}
+
+.button--quiet {
+  border-width: 2px;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+
+.button--confirm {
+  border-color: var(--color-state-armed);
+  background: var(--color-state-fail);
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.button--correct:disabled,
+.button--correct[aria-disabled='true'],
+.button--incorrect:disabled,
+.button--incorrect[aria-disabled='true'],
+.button--confirm:disabled,
+.button--confirm[aria-disabled='true'] {
+  border-color: var(--color-border-hairline);
+}
+
+.standings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.standings__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.standings__row--own {
+  box-shadow: inset 0.25rem 0 0 var(--color-state-armed);
+}
+
+.standings__rank {
+  flex: 0 0 2ch;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Marks drop under the name only when the name would be left with less than 8 characters. */
+.standings__who {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-width: 0;
+}
+
+.standings__name {
+  flex: 1 1 8ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standings__mark {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.standings__mark--barred {
+  border-color: var(--color-state-fail);
+  background: var(--color-state-fail);
+}
+
+.standings__score {
+  flex: 0 0 auto;
+  min-width: 3ch;
+  color: var(--color-state-armed);
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+}
+
+.screen--buzzer .standings {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.screen--buzzer .standings__row {
+  flex-shrink: 0;
+}
+
+.game-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.game-layout__controls,
+.game-layout__standings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .game-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-5);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .screen--buzzer .standings {
+    grid-area: 1 / 2 / -1 / 3;
+  }
+}
+
+.screen--host-game {
+  justify-content: flex-start;
+}
+
+.host-game {
+  --host-name-size: clamp(3rem, 7.5vw, 6rem);
+  --host-long-name-size: clamp(2.5rem, 5.6vw, 4.5rem);
+  --host-result-size: clamp(2rem, 4.4vw, 3.5rem);
+  --host-long-result-size: clamp(2rem, 3.75vw, 3rem);
+  --host-status-height: calc(3 * max(3rem, var(--host-long-name-size)) + 2.5rem);
+  --host-name-lines: 2;
+  --host-long-name-lines: 3;
+  --host-winner-lines: 3;
+  --host-many-winner-lines: 5;
+}
+
+.host-game__room {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.host-game .room-code {
+  flex: 0 0 auto;
+  font-size: clamp(4rem, 10vw, 8rem);
+}
+
+.host-game__join {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A fixed height, whatever the text, keeps the controls in place between phases. */
+.host-game__status {
+  height: var(--host-status-height);
+}
+
+/* Fallback fonts would stretch lines of normal height. */
+.host-game__status .status-text {
+  line-height: 1.3;
+}
+
+.host-game__status .stack {
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.host-game .display {
+  font-size: var(--host-result-size);
+}
+
+.host-game .display--hero {
+  align-self: flex-start;
+  font-size: var(--host-name-size);
+}
+
+.host-game .display--hero.host-game__name--long,
+.host-game .host-game__over {
+  font-size: var(--host-long-name-size);
+}
+
+.host-game .display .host-game__name--long {
+  font-size: var(--host-long-result-size);
+}
+
+/* Cuts long names off with an ellipsis; the standings and screen readers have them in full. */
+.host-game__name,
+.host-game__winners {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--host-name-lines);
+}
+
+.host-game__verdict {
+  display: block;
+}
+
+.host-game__verdict .host-game__name {
+  display: -webkit-inline-box;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.host-game__name--long,
+.host-game__name--long .host-game__name {
+  -webkit-line-clamp: var(--host-long-name-lines);
+}
+
+.host-game .armed-indicator {
+  align-self: flex-start;
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.host-game .player-list__item {
+  min-height: 2.5rem;
+  padding: var(--space-1) var(--space-3);
+}
+
+.host-game__winners {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  line-height: 1.1;
+  -webkit-line-clamp: var(--host-winner-lines);
+}
+
+.host-game__winners--many {
+  font-size: 1.5rem;
+  -webkit-line-clamp: var(--host-many-winner-lines);
+}
+
+/* Small enough for two lines, so that asking does not make the button taller. */
+.host-controls .button--confirm {
+  padding: var(--space-1) var(--space-2);
+  line-height: 1.1;
+}
+
+@media (max-width: 899px) {
+  .host-controls .button--confirm {
+    font-size: 0.875rem;
+  }
+}
+
+/* A display of 80rem or more has to fit 12 rows without scrolling. */
+@media (max-width: 79.9rem) {
+  .host-game .standings__name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@media (min-width: 80rem) {
+  .host-game {
+    --host-winner-lines: 4;
+    --host-many-winner-lines: 6;
+  }
+}
+
+/* The judgment row stays empty in other phases, so no stray press can land on a judgment. */
+.host-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(4rem, auto) repeat(3, minmax(3rem, auto));
+  gap: var(--space-3);
+}
+
+.host-controls__correct {
+  grid-area: 1 / 1;
+  margin-right: var(--space-3);
+}
+
+.host-controls__incorrect {
+  grid-area: 1 / 2;
+  margin-left: var(--space-3);
+}
+
+.host-controls__correct,
+.host-controls__incorrect {
+  width: auto;
+}
+
+.host-controls__main {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.host-controls__extra {
+  grid-area: 3 / 1 / 4 / -1;
+}
+
+.host-controls__end-game {
+  grid-area: 4 / 1;
+}
+
+.host-controls__close-room {
+  grid-area: 4 / 2;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .host-game {
+    --host-name-size: 3rem;
+    --host-long-name-size: 2rem;
+    --host-result-size: 1.75rem;
+    --host-long-result-size: 1.25rem;
+    --host-status-height: 6rem;
+    --host-name-lines: 1;
+    --host-long-name-lines: 2;
+    --host-winner-lines: 2;
+    --host-many-winner-lines: 3;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .host-game .game-layout__controls {
+    gap: var(--space-2);
+  }
+
+  .host-game .room-code {
+    font-size: 3rem;
+  }
+
+  .host-game__status .status-text {
+    --host-long-name-lines: 1;
+    font-size: 1rem;
+  }
+
+  .host-game .armed-indicator,
+  .host-game__winners {
+    font-size: 1.5rem;
+  }
+
+  .host-game .host-game__over {
+    font-size: 2rem;
+  }
+
+  .host-game__winners--many {
+    font-size: 1rem;
+  }
+
+  .host-controls {
+    grid-template-rows: repeat(4, minmax(2.75rem, auto));
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .host-controls .button {
+    min-height: 2.75rem;
+    padding-block: 0;
+  }
+}
+
+@keyframes win-flash {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes won-shake {
+  0%,
+  100% {
+    transform: rotate(var(--tilt-stamp));
+  }
+
+  25% {
+    transform: rotate(-2.5deg);
+  }
+
+  50% {
+    transform: rotate(2deg);
+  }
+
+  75% {
+    transform: rotate(-1.5deg);
+  }
+}
+
+@keyframes slam {
+  0% {
+    transform: translateY(-8px);
+  }
+
+  60% {
+    transform: translateY(3px);
+  }
+
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .win-flash,
+  .won-title,
+  .buzzer--slam {
+    animation: none;
+  }
+}
+
+.buzzer-status__detail {
+  font-size: 0.875rem;
+}
+
+/* Large display text, because the win flash sits behind it. */
+.player-score {
+  position: absolute;
+  top: max(var(--space-3), env(safe-area-inset-top));
+  right: 0;
+  left: 0;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  line-height: 1;
+  text-align: center;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .screen--buzzer .player-score {
+    position: static;
+    grid-area: 1 / 2;
+    align-self: start;
+  }
+
+  .screen--buzzer .player-score + .standings {
+    margin-top: var(--space-6);
+  }
+}
+
+@media (max-width: 19.9rem),
+  (orientation: landscape) and (max-width: 24rem) and (max-height: 500px) {
+  .player-score {
+    font-size: 1.5rem;
+  }
+}
+
+/* Keeps the hidden unit inside the scrolling list instead of stretching the page. */
+.standings__score {
+  position: relative;
+}
+
+.screen--over {
+  justify-content: safe center;
+  height: 100dvh;
+  overflow-y: auto;
+}
+
+.screen--over > * {
+  flex-shrink: 0;
+}
+
+.screen--over .display {
+  text-align: center;
+}
+
+.screen--over .display--hero {
+  font-size: clamp(3.5rem, min(16vw, 14vh), 6rem);
+}
+
+.screen--over > .standings {
+  flex: 0 1 auto;
+  min-height: 9rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Always in view, at the edge of the list when its own place is out of sight. */
+.screen--over .standings__row--own {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+}
+
+/* Leaves the place of the old buzzer free of buttons. */
+.screen--gone > .display,
+.screen--gone > .button {
+  margin-top: auto;
+}
+
+.winner-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+  overflow-wrap: anywhere;
+}

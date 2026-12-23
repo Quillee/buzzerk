@@ -1,0 +1,91 @@
+import { vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
+import type { Player, PlayerId, RoomBase, RoomCode, RoomState } from '../domain/types';
+import type { HostState } from '../session/hostStore';
+import type { PlayerState } from '../session/playerStore';
+
+export const ROOM_CODE = 'ABCD' as RoomCode;
+
+export function player(id: string, name: string, score = 0): Player {
+  return { id: id as PlayerId, name, score };
+}
+
+function roomBase(players: readonly Player[]): RoomBase {
+  return {
+    code: ROOM_CODE,
+    players,
+    started: true,
+    opening: 1,
+    barred: [],
+    lastJudgment: null,
+  };
+}
+
+export function idleRoom(players: readonly Player[] = []): RoomState {
+  return { ...roomBase(players), started: false, opening: 0, phase: 'idle' };
+}
+
+export function armedRoom(
+  players: readonly Player[],
+  candidateIds: readonly string[] = [],
+): RoomState {
+  return {
+    ...roomBase(players),
+    phase: 'armed',
+    armedAt: 0,
+    candidates: candidateIds.map((id) => ({ playerId: id as PlayerId, correctedAt: 0 })),
+  };
+}
+
+export function lockedRoom(players: readonly Player[], winnerId: string): RoomState {
+  return { ...roomBase(players), phase: 'locked', winnerId: winnerId as PlayerId };
+}
+
+export function overRoom(players: readonly Player[]): RoomState {
+  return {
+    ...roomBase(players),
+    phase: 'over',
+    standings: players.map(({ id, name, score }) => ({ playerId: id, name, score })),
+  };
+}
+
+type PlayerData = Pick<
+  PlayerState,
+  'status' | 'error' | 'joinError' | 'playerId' | 'room' | 'pressedOpening'
+>;
+
+export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
+  const defaults: PlayerData = {
+    status: 'idle',
+    error: null,
+    joinError: null,
+    playerId: null,
+    room: null,
+    pressedOpening: null,
+  };
+  return createStore<PlayerState>()(() => ({
+    ...defaults,
+    ...data,
+    join: vi.fn(async () => undefined),
+    buzz: vi.fn(),
+    close: vi.fn(),
+  }));
+}
+
+type HostData = Pick<HostState, 'status' | 'error' | 'room'>;
+
+export function createFakeHostStore(data: Partial<HostData> = {}) {
+  const defaults: HostData = { status: 'open', error: null, room: idleRoom() };
+  return createStore<HostState>()(() => ({
+    ...defaults,
+    ...data,
+    arm: vi.fn(),
+    judge: vi.fn(),
+    undoJudgment: vi.fn(),
+    endQuestion: vi.fn(),
+    endGame: vi.fn(),
+    startNewGame: vi.fn(),
+    closeRoom: vi.fn(),
+    close: vi.fn(),
+  }));
+}

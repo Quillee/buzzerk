@@ -1,0 +1,421 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { HostMessage } from '../src/domain/protocol';
+import type {
+  Barred,
+  Judgment,
+  Player,
+  PlayerId,
+  RoomBase,
+  RoomCode,
+  RoomState,
+} from '../src/domain/types';
+
+const SHOTS_DIR = process.env.SHOTS_DIR;
+const PHONE = { width: 390, height: 844 };
+const VIEWPORTS = [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }];
+const WIDE_NAME = 'W'.repeat(20);
+
+const id = (value: string) => value as PlayerId;
+const ME = id('me');
+const RIVAL = id('p2');
+
+const PLAYERS: readonly Player[] = [
+  { id: ME, name: 'Me', score: 2 },
+  { id: RIVAL, name: WIDE_NAME, score: 3 },
+  ...Array.from({ length: 10 }, (_, index) => ({
+    id: id(`p${index + 3}`),
+    name: `Long player names ${String(index + 3).padStart(2, '0')}`,
+    score: 1,
+  })),
+];
+
+const BASE: RoomBase = {
+  code: 'WXYZ' as RoomCode,
+  players: PLAYERS,
+  started: true,
+  opening: 1,
+  barred: [],
+  lastJudgment: null,
+};
+
+const armed = (extra: Partial<RoomBase> = {}): RoomState => ({
+  ...BASE,
+  ...extra,
+  phase: 'armed',
+  armedAt: 0,
+  candidates: [],
+});
+const locked = (winnerId: PlayerId, extra: Partial<RoomBase> = {}): RoomState => ({
+  ...BASE,
+  ...extra,
+  phase: 'locked',
+  winnerId,
+});
+const idle = (extra: Partial<RoomBase> = {}): RoomState => ({ ...BASE, ...extra, phase: 'idle' });
+const over: RoomState = {
+  ...BASE,
+  phase: 'over',
+  standings: PLAYERS.map(({ id: playerId, name, score }) => ({ playerId, name, score })),
+};
+
+const bar = (playerId: PlayerId, reason: Barred['reason']): Barred => ({ playerId, reason });
+const wrong = (playerId: PlayerId): Judgment => ({ playerId, verdict: 'incorrect', points: 0 });
+
+// Longest wording of each state that has a buzzer, in an order a game could produce.
+const BUZZER_STATES: readonly (readonly [string, RoomState, string])[] = [
+  ['lobby', idle({ started: false, opening: 0 }), 'Waiting for the host'],
+  ['armed', armed(), 'Buzzer is open'],
+  ['won', locked(ME), "You're up!"],
+  ['rival', locked(RIVAL), `${WIDE_NAME} buzzed first`],
+  [
+    'reopened',
+    armed({ opening: 2, barred: [bar(RIVAL, 'incorrect')], lastJudgment: wrong(RIVAL) }),
+    `${WIDE_NAME} answered incorrectly`,
+  ],
+  [
+    'locked-out',
+    armed({ barred: [bar(ME, 'incorrect')], lastJudgment: wrong(ME) }),
+    'Your answer was wrong',
+  ],
+  [
+    'locked-out-rival',
+    locked(RIVAL, { barred: [bar(ME, 'incorrect')] }),
+    'Locked out for this question',
+  ],
+  ['late', locked(RIVAL, { barred: [bar(ME, 'joinedLate')] }), "You're in from the next question"],
+  [
+    'between-right',
+    idle({ lastJudgment: { playerId: RIVAL, verdict: 'correct', points: 1 } }),
+    `${WIDE_NAME} answered correctly: 1 point`,
+  ],
+  ['between-nobody', idle({ lastJudgment: wrong(ME) }), 'Nobody got it'],
+  ['between-ended', idle(), 'Question ended'],
+];
+
+async function send(page: Page, message: HostMessage): Promise<void> {
+  await page.evaluate((sent) => window.fakeHost?.send(sent), message);
+}
+
+const show = (page: Page, state: RoomState) => send(page, { type: 'snapshot', state });
+
+async function open(page: Page): Promise<void> {
+  await page.goto('harness/player.html');
+  await page.waitForFunction(() => window.fakeHost?.received.length === 1);
+  await send(page, { type: 'joinAccepted', playerId: ME });
+  await page.evaluate(() => document.fonts.ready);
+}
+
+const buzzer = (page: Page) => page.getByRole('button', { name: 'Buzz' });
+
+async function box(locator: Locator) {
+  const result = await locator.boundingBox();
+  if (result === null) throw new Error('Expected the element to have a bounding box');
+  return result;
+}
+
+async function expectNoPageScroll(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
+  });
+  expect(overflow).toEqual([0, 0]);
+}
+
+async function shoot(page: Page, name: string): Promise<void> {
+  if (!SHOTS_DIR) return;
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`) });
+}
+
+for (const viewport of VIEWPORTS) {
+  const size = `${viewport.width}x${viewport.height}`;
+
+  test(`the buzzer keeps one place through every state at ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    let first: Awaited<ReturnType<typeof box>> | undefined;
+
+    for (const [name, state, text] of BUZZER_STATES) {
+      await show(page, state);
+      await expect(page.getByText(text, { exact: true }), name).toBeVisible();
+      const current = await box(buzzer(page));
+      first ??= current;
+      expect(current, name).toEqual(first);
+      expect(current.y + current.height, name).toBeLessThanOrEqual(viewport.height);
+      await expectNoPageScroll(page);
+      // Boxes, not scroll height: the display font's glyph area is taller than its line.
+      const fits = await page.locator('.buzzer-status').evaluate((status) => {
+        const outer = status.getBoundingClientRect();
+        return [...status.children].every((child) => {
+          const inner = child.getBoundingClientRect();
+          return inner.top >= outer.top && inner.bottom <= outer.bottom;
+        });
+      });
+      expect(fits, `${name} status fits`).toBe(true);
+
+      const score = page.getByText('Your score: 2');
+      if (!state.started) await expect(score).toHaveCount(0);
+      else await expect(score, name).toBeInViewport({ ratio: 1 });
+      if (viewport === PHONE) await shoot(page, name);
+    }
+  });
+
+  test(`12 players never scroll the page at ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await open(page);
+
+    for (const [name, state] of [
+      ['between', idle()],
+      ['game-over', over],
+    ] as const) {
+      await show(page, state);
+      const list = page.getByRole('list', { name: /standings/i });
+      const last = list.getByRole('listitem').last();
+      await expect(list.getByRole('listitem')).toHaveCount(PLAYERS.length);
+      await expectNoPageScroll(page);
+      if (viewport === PHONE && name === 'game-over') await shoot(page, name);
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    }
+
+    await page.evaluate(() => window.fakeHost?.send({ type: 'roomClosed' }));
+    await expect(page.getByRole('heading', { name: 'Room closed' })).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(PLAYERS.length);
+    await expectNoPageScroll(page);
+    if (viewport === PHONE) await shoot(page, 'room-closed');
+    const leave = page.getByRole('button', { name: 'Join another room' });
+    await leave.scrollIntoViewIfNeeded();
+    await expect(leave).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
+
+test('pressed shows at once, and further taps are still sent', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await show(page, armed());
+
+  await buzzer(page).click();
+  await expect(page.getByText('Buzzed! Checking who was first')).toBeVisible();
+  await shoot(page, 'pressed');
+  await buzzer(page).click();
+
+  const buzzes = await page.evaluate(
+    () => window.fakeHost?.received.filter((message) => message.type === 'buzz').length,
+  );
+  expect(buzzes).toBe(2);
+});
+
+test('a player joining restarts neither the flash, the shake nor the slam', async ({ page }) => {
+  await open(page);
+  await show(page, locked(ME, { players: PLAYERS.slice(0, 2) }));
+  await expect(page.getByText("You're up!")).toBeVisible();
+
+  const started = () =>
+    page.evaluate(() =>
+      document.getAnimations().map((animation) => {
+        const { animationName } = animation as CSSAnimation;
+        return `${animationName}:${String(animation.startTime)}`;
+      }),
+    );
+  // The one-shot animations leave the list when done, so wait for that and count new ones.
+  await expect.poll(async () => (await started()).length).toBe(1);
+  const before = await started();
+  expect(before[0]).toContain('win-flash');
+
+  await show(page, locked(ME, { players: PLAYERS.slice(0, 3) }));
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
+
+  expect(await started()).toEqual(before);
+});
+
+test('game over and lost host keep the standings, and the lost host shot', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await open(page);
+  await show(page, over);
+  await expect(page.getByText(`${WIDE_NAME} wins`)).toBeVisible();
+  await page.evaluate(() => window.fakeHost?.disconnect());
+  await expect(page.getByRole('heading', { name: 'Host disconnected' })).toBeVisible();
+  await expect(page.getByRole('listitem')).toHaveCount(PLAYERS.length);
+  await shoot(page, 'host-gone');
+});
+
+test('the hidden score unit does not stretch a short page', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page);
+  await show(page, idle());
+  const list = page.getByRole('list', { name: 'Standings' });
+  await expect(list.getByRole('listitem')).toHaveCount(PLAYERS.length);
+  // The buzzer screen hides overflow, so lift that to see what the rows alone would do.
+  await page.locator('main').evaluate((main) => main.classList.remove('screen--buzzer'));
+  await list.evaluate((element) => element.classList.add('standings--probe'));
+  await page.addStyleTag({ content: '.standings--probe { max-height: 6rem; overflow-y: auto; }' });
+
+  const heights = await page.evaluate(() => ({
+    page: document.documentElement.scrollHeight,
+    content: document.querySelector('main')?.getBoundingClientRect().bottom ?? 0,
+    viewport: window.innerHeight,
+  }));
+  expect(heights.page).toBeLessThanOrEqual(Math.ceil(Math.max(heights.content, heights.viewport)));
+});
+
+const LAST_ME: readonly Player[] = [
+  ...PLAYERS.filter((player) => player.id !== ME),
+  { id: ME, name: 'Me', score: 0 },
+];
+const overWith = (players: readonly Player[], score?: number): RoomState => ({
+  ...over,
+  standings: players.map((player) => ({
+    playerId: player.id,
+    name: player.name,
+    score: player.id === ME ? 0 : (score ?? player.score),
+  })),
+});
+
+type Rect = Awaited<ReturnType<typeof box>>;
+
+const overlaps = (a: Rect, b: Rect): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+for (const viewport of [...VIEWPORTS, { width: 667, height: 375 }]) {
+  const size = `${viewport.width}x${viewport.height}`;
+
+  test(`the own score of the last of 12 stays in view at ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    let place: Rect | undefined;
+
+    for (const [name, state] of BUZZER_STATES) {
+      if (!state.started) continue;
+      await show(page, { ...state, players: LAST_ME });
+      const score = page.getByText('Your score: 0');
+      await expect(score, name).toBeInViewport({ ratio: 1 });
+      const current = await box(score);
+      place ??= current;
+      expect(current, name).toEqual(place);
+      // Above the buzzer, where it takes no room from the standings.
+      expect(current.y + current.height, name).toBeLessThanOrEqual((await box(buzzer(page))).y);
+      expect(overlaps(current, await box(page.locator('.buzzer-status'))), `${name} status`).toBe(
+        false,
+      );
+      const list = page.getByRole('list', { name: 'Standings' });
+      if ((await list.count()) > 0) {
+        expect(overlaps(current, await box(list)), `${name} list`).toBe(false);
+      }
+    }
+
+    for (const [name, state] of [
+      ['one-winner', overWith(LAST_ME)],
+      ['joint-winners', overWith(LAST_ME, 5)],
+    ] as const) {
+      await show(page, state);
+      const list = page.getByRole('list', { name: 'Final standings' });
+      const own = list.getByRole('listitem').filter({ hasText: 'You' });
+      await expect(own, name).toBeInViewport({ ratio: 1 });
+      await expect(own).toContainText('12Me');
+      const [outer, inner] = [await box(list), await box(own)];
+      expect(inner.y, name).toBeGreaterThanOrEqual(outer.y);
+      expect(inner.y + inner.height, name).toBeLessThanOrEqual(outer.y + outer.height + 0.5);
+      await shoot(page, `over-${name}-${size}`);
+    }
+  });
+
+  test(`leaving is not under the old buzzer at ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    await show(page, armed());
+    const old = await box(buzzer(page));
+    await page.evaluate(() => window.fakeHost?.send({ type: 'roomClosed' }));
+    const leave = page.getByRole('button', { name: 'Join another room' });
+    await expect(leave).toBeInViewport({ ratio: 1 });
+
+    const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2, width: 1, height: 1 };
+    expect(overlaps(await box(leave), centre)).toBe(false);
+    await expectNoPageScroll(page);
+    await shoot(page, `closed-${size}`);
+  });
+}
+
+test('tapping the buzzer without pause does not dismiss Room closed', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await open(page);
+  await show(page, armed());
+  await page.evaluate(() => window.fakeHost?.send({ type: 'roomClosed' }));
+  const leave = page.getByRole('button', { name: 'Join another room' });
+  const target = await box(leave);
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+  await expect(page.getByRole('heading', { name: 'Room closed' })).toBeVisible();
+
+  await page.waitForTimeout(650);
+  await leave.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Join a game' })).toBeVisible();
+});
+
+test('the result describes the focused game over heading', async ({ page }) => {
+  await open(page);
+  await show(page, idle());
+  await show(page, over);
+  const heading = page.getByRole('heading', { name: 'Game over' });
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveAccessibleDescription(`${WIDE_NAME} wins`);
+  await expect(page.locator('[aria-live], [role="status"], [role="alert"]')).toHaveCount(0);
+});
+
+// 200% zoom of an 844x390, a 390x844 and a 667x375 phone, and two very short windows.
+for (const viewport of [
+  { width: 422, height: 195 },
+  { width: 195, height: 422 },
+  { width: 333, height: 187 },
+  { width: 390, height: 300 },
+  { width: 320, height: 240 },
+]) {
+  const size = `${viewport.width}x${viewport.height}`;
+
+  test(`a tiny screen keeps a usable buzzer at ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    let first: Rect | undefined;
+
+    for (const [name, state] of BUZZER_STATES) {
+      await show(page, state);
+      const button = await box(buzzer(page));
+      first ??= button;
+      expect(button, name).toEqual(first);
+      expect(button.width, name).toBeGreaterThanOrEqual(96);
+      expect(button.height, name).toBeGreaterThanOrEqual(96);
+      const parts = await page.locator('.buzzer-status > *').all();
+      const boxes = [button, ...(await Promise.all(parts.map(box)))];
+      const score = page.getByText('Your score: 2');
+      if (state.started) boxes.push(await box(score));
+      const list = page.getByRole('list');
+      if ((await list.count()) > 0) boxes.push(await box(list));
+
+      const area = await page.locator('main').boundingBox();
+      if (area === null) throw new Error('No screen');
+      for (const [index, part] of boxes.entries()) {
+        expect(part.y, `${name} top of ${index}`).toBeGreaterThanOrEqual(area.y);
+        expect(part.y + part.height, `${name} bottom of ${index}`).toBeLessThanOrEqual(
+          area.y + area.height,
+        );
+        for (const other of boxes.slice(index + 1)) {
+          expect(overlaps(part, other), `${name}, part ${index}`).toBe(false);
+        }
+      }
+      await buzzer(page).scrollIntoViewIfNeeded();
+      await expect(buzzer(page), name).toBeInViewport({ ratio: 1 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (['won', 'reopened', 'between-right'].includes(name)) await shoot(page, `${size}-${name}`);
+    }
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(width).toBeLessThanOrEqual(viewport.width);
+  });
+}
