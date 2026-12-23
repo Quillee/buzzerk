@@ -3,7 +3,7 @@ import { parseHostMessage, parsePlayerMessage, parseRoomState } from './protocol
 
 const invalid = { success: false, error: 'invalidMessage' };
 
-const ada = { id: 'p1', name: 'Ada', score: 2 };
+const ada = { id: 'p1', name: 'Ada', score: 2, presence: 'connected' };
 const base = {
   code: 'ABCD',
   players: [ada],
@@ -19,10 +19,21 @@ const armedState = {
   armedAt: 1000,
   candidates: [{ playerId: 'p1', correctedAt: 1010 }],
 };
-const idleState = { ...base, players: [], started: false, opening: 0, phase: 'idle' };
+const idleState = {
+  ...base,
+  players: [],
+  started: false,
+  opening: 0,
+  phase: 'idle',
+  interrupted: false,
+};
 const reopenedState = {
   ...base,
-  players: [ada, { id: 'p2', name: 'Bo', score: 0 }, { id: 'p3', name: 'Cy', score: 0 }],
+  players: [
+    ada,
+    { id: 'p2', name: 'Bo', score: 0, presence: 'away' },
+    { id: 'p3', name: 'Cy', score: 0, presence: 'connected' },
+  ],
   barred: [
     { playerId: 'p1', reason: 'incorrect' },
     { playerId: 'p3', reason: 'joinedLate' },
@@ -89,6 +100,29 @@ describe('parsePlayerMessage', () => {
 
   it('rejects host messages', () => {
     expect(parsePlayerMessage({ type: 'syncPing', pingId: 1 })).toEqual(invalid);
+  });
+
+  it('parses a rejoin request and its proof, dropping extra fields', () => {
+    expect(parsePlayerMessage({ type: 'rejoin', playerId: 'p1', seatSecret: 's' })).toEqual({
+      success: true,
+      data: { type: 'rejoin', playerId: 'p1' },
+    });
+    expect(parsePlayerMessage({ type: 'rejoinProof', proof: 'ab12', x: 1 })).toEqual({
+      success: true,
+      data: { type: 'rejoinProof', proof: 'ab12' },
+    });
+  });
+
+  it.each([
+    { type: 'rejoin' },
+    { type: 'rejoin', playerId: 1 },
+    { type: 'rejoin', playerId: '' },
+    { type: 'rejoinProof' },
+    { type: 'rejoinProof', proof: 12 },
+    { type: 'rejoinProof', proof: '' },
+    { type: 'rejoinProof', proof: 'a'.repeat(1025) },
+  ])('rejects %j', (raw) => {
+    expect(parsePlayerMessage(raw)).toEqual(invalid);
   });
 });
 
@@ -157,7 +191,50 @@ describe('parseHostMessage', () => {
     expect(parseHostMessage(raw)).toEqual(invalid);
   });
 
+  it('parses the seat and rejoin messages, dropping extra fields', () => {
+    expect(parseHostMessage({ type: 'seatGranted', seatSecret: 'abc123', x: 1 })).toEqual({
+      success: true,
+      data: { type: 'seatGranted', seatSecret: 'abc123' },
+    });
+    expect(parseHostMessage({ type: 'rejoinChallenge', challenge: 'c0ffee' })).toEqual({
+      success: true,
+      data: { type: 'rejoinChallenge', challenge: 'c0ffee' },
+    });
+    expect(parseHostMessage({ type: 'rejoinRejected', reason: 'seatGone' })).toEqual({
+      success: true,
+      data: { type: 'rejoinRejected', reason: 'seatGone' },
+    });
+    expect(parseHostMessage({ type: 'rejoinRejected', reason: 'proofFailed' })).toEqual({
+      success: true,
+      data: { type: 'rejoinRejected', reason: 'proofFailed' },
+    });
+    expect(parseHostMessage({ type: 'seatReplaced', x: 1 })).toEqual({
+      success: true,
+      data: { type: 'seatReplaced' },
+    });
+    expect(parseHostMessage({ type: 'playerRemoved' })).toEqual({
+      success: true,
+      data: { type: 'playerRemoved' },
+    });
+  });
+
+  it.each([
+    { type: 'seatGranted' },
+    { type: 'seatGranted', seatSecret: '' },
+    { type: 'seatGranted', seatSecret: 5 },
+    { type: 'seatGranted', seatSecret: 'a'.repeat(1025) },
+    { type: 'rejoinChallenge' },
+    { type: 'rejoinChallenge', challenge: '' },
+    { type: 'rejoinChallenge', challenge: null },
+    { type: 'rejoinRejected' },
+    { type: 'rejoinRejected', reason: 'nameTaken' },
+  ])('rejects %j', (raw) => {
+    expect(parseHostMessage(raw)).toEqual(invalid);
+  });
+
   it('rejects player messages', () => {
+    expect(parseHostMessage({ type: 'rejoin', playerId: 'p1' })).toEqual(invalid);
+    expect(parseHostMessage({ type: 'rejoinProof', proof: 'ab' })).toEqual(invalid);
     expect(parseHostMessage({ type: 'buzz', clientAt: 1, opening: 1 })).toEqual(invalid);
     expect(parseHostMessage({ type: 'join', name: 'Ada' })).toEqual(invalid);
   });
@@ -175,6 +252,62 @@ describe('parseRoomState', () => {
       success: true,
       data: state,
     });
+  });
+
+  it('keeps an interrupted idle room and strips the flag from other phases', () => {
+    const interrupted = { ...idleState, interrupted: true };
+    expect(parseRoomState(interrupted)).toStrictEqual({ success: true, data: interrupted });
+    expect(parseRoomState({ ...armedState, interrupted: true })).toStrictEqual({
+      success: true,
+      data: armedState,
+    });
+  });
+
+  it.each([undefined, null, 'true', 1, 0])('refuses %s as the interrupted flag', (flag) => {
+    expect(parseRoomState({ ...idleState, interrupted: flag })).toEqual(invalid);
+  });
+
+  const roster = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...ada,
+      id: `p${index}`,
+      name: `N${index}`,
+    }));
+
+  it.each([
+    ['an empty player id', [{ ...ada, id: '' }]],
+    ['a player id over 128 characters', [{ ...ada, id: 'x'.repeat(129) }]],
+    ['an empty player name', [{ ...ada, name: '' }]],
+    ['a player name over the limit', [{ ...ada, name: 'x'.repeat(21) }]],
+    ['more than 12 players', roster(13)],
+    ['duplicate player ids', [ada, { ...ada, name: 'Bo' }]],
+  ])('refuses %s', (_name, players) => {
+    expect(parseRoomState({ ...idleState, players })).toEqual(invalid);
+  });
+
+  it('accepts 12 players, a 128 character id and a 20 character name', () => {
+    expect(parseRoomState({ ...idleState, players: roster(12) }).success).toBe(true);
+    const edge = [{ ...ada, id: 'x'.repeat(128), name: 'y'.repeat(20) }];
+    expect(parseRoomState({ ...idleState, players: edge }).success).toBe(true);
+  });
+
+  it('keeps who is away in every phase', () => {
+    const awayAda = { ...ada, presence: 'away' };
+    for (const state of [
+      { ...idleState, players: [awayAda] },
+      { ...armedState, players: [awayAda] },
+      { ...lockedState, players: [awayAda] },
+      { ...overState, players: [awayAda] },
+    ]) {
+      expect(parseRoomState(JSON.parse(JSON.stringify(state)))).toStrictEqual({
+        success: true,
+        data: state,
+      });
+    }
+  });
+
+  it.each([undefined, null, 'gone', 'Away', true, 1])('refuses %s as presence', (presence) => {
+    expect(parseRoomState({ ...lockedState, players: [{ ...ada, presence }] })).toEqual(invalid);
   });
 
   it('strips extra fields from barred players, the last judgment and standings', () => {

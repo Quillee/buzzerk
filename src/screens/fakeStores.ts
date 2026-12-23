@@ -7,7 +7,7 @@ import type { PlayerState } from '../session/playerStore';
 export const ROOM_CODE = 'ABCD' as RoomCode;
 
 export function player(id: string, name: string, score = 0): Player {
-  return { id: id as PlayerId, name, score };
+  return { id: id as PlayerId, name, score, presence: 'connected' };
 }
 
 function roomBase(players: readonly Player[]): RoomBase {
@@ -22,7 +22,7 @@ function roomBase(players: readonly Player[]): RoomBase {
 }
 
 export function idleRoom(players: readonly Player[] = []): RoomState {
-  return { ...roomBase(players), started: false, opening: 0, phase: 'idle' };
+  return { ...roomBase(players), started: false, opening: 0, phase: 'idle', interrupted: false };
 }
 
 export function armedRoom(

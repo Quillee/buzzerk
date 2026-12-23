@@ -1,34 +1,51 @@
 import { err, ok, type Result } from './result';
 import { parseRoomCode } from './roomCode';
-import type {
-  Barred,
-  BuzzCandidate,
-  JoinError,
-  Judgment,
-  Player,
-  PlayerId,
-  RoomBase,
-  RoomCode,
-  RoomState,
-  Standing,
+import {
+  MAX_NAME_LENGTH,
+  MAX_PLAYERS,
+  type Barred,
+  type BuzzCandidate,
+  type JoinError,
+  type Judgment,
+  type Player,
+  type PlayerId,
+  type RoomBase,
+  type RoomCode,
+  type Presence,
+  type RoomState,
+  type Standing,
 } from './types';
 
 export type PlayerMessage =
   | { readonly type: 'join'; readonly name: string }
   | { readonly type: 'syncPong'; readonly pingId: number; readonly clientAt: number }
-  | { readonly type: 'buzz'; readonly clientAt: number; readonly opening: number };
+  | { readonly type: 'buzz'; readonly clientAt: number; readonly opening: number }
+  | { readonly type: 'rejoin'; readonly playerId: PlayerId }
+  | { readonly type: 'rejoinProof'; readonly proof: string };
+
+export type RejoinError = 'seatGone' | 'proofFailed';
 
 export type HostMessage =
   | { readonly type: 'joinAccepted'; readonly playerId: PlayerId }
   | { readonly type: 'joinRejected'; readonly reason: JoinError }
   | { readonly type: 'syncPing'; readonly pingId: number }
   | { readonly type: 'snapshot'; readonly state: RoomState }
-  | { readonly type: 'roomClosed' };
+  | { readonly type: 'roomClosed' }
+  | { readonly type: 'seatGranted'; readonly seatSecret: string }
+  | { readonly type: 'rejoinChallenge'; readonly challenge: string }
+  | { readonly type: 'rejoinRejected'; readonly reason: RejoinError }
+  | { readonly type: 'seatReplaced' }
+  | { readonly type: 'playerRemoved' };
 
 type Parsed<T> = Result<T, 'invalidMessage'>;
 
 const invalid = err<'invalidMessage'>('invalidMessage');
 const JOIN_ERRORS: readonly JoinError[] = ['invalidName', 'nameTaken', 'roomFull'];
+
+const REJOIN_ERRORS: readonly RejoinError[] = ['seatGone', 'proofFailed'];
+const PRESENCES: readonly Presence[] = ['connected', 'away'];
+const MAX_TOKEN_LENGTH = 1024;
+const MAX_PLAYER_ID_LENGTH = 128;
 
 const BAR_REASONS: readonly Barred['reason'][] = ['incorrect', 'joinedLate'];
 const VERDICTS: readonly Judgment['verdict'][] = ['correct', 'incorrect'];
@@ -43,6 +60,12 @@ const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 const isJoinError = (value: unknown): value is JoinError =>
   JOIN_ERRORS.some((reason) => reason === value);
+const isRejoinError = (value: unknown): value is RejoinError =>
+  REJOIN_ERRORS.some((reason) => reason === value);
+const isPresence = (value: unknown): value is Presence =>
+  PRESENCES.some((presence) => presence === value);
+const isToken = (value: unknown): value is string =>
+  isString(value) && value.length > 0 && value.length <= MAX_TOKEN_LENGTH;
 const isBarReason = (value: unknown): value is Barred['reason'] =>
   BAR_REASONS.some((reason) => reason === value);
 const isVerdict = (value: unknown): value is Judgment['verdict'] =>
@@ -63,8 +86,15 @@ function parseList<T>(raw: unknown, parseItem: (item: unknown) => Parsed<T>): Pa
 
 function parsePlayer(raw: unknown): Parsed<Player> {
   if (!isRecord(raw) || !isString(raw.id) || !isString(raw.name)) return invalid;
-  if (!isCount(raw.score)) return invalid;
-  return ok({ id: raw.id as PlayerId, name: raw.name, score: raw.score });
+  if (raw.id.length === 0 || raw.id.length > MAX_PLAYER_ID_LENGTH) return invalid;
+  if (raw.name.length === 0 || raw.name.length > MAX_NAME_LENGTH) return invalid;
+  if (!isCount(raw.score) || !isPresence(raw.presence)) return invalid;
+  return ok({
+    id: raw.id as PlayerId,
+    name: raw.name,
+    score: raw.score,
+    presence: raw.presence,
+  });
 }
 
 function parseBarred(raw: unknown): Parsed<Barred> {
@@ -113,7 +143,7 @@ function parseRoomBase(raw: Readonly<Record<string, unknown>>): Parsed<RoomBase>
   if (!lastJudgment.success) return lastJudgment;
 
   const playerIds = players.data.map((player) => player.id);
-  if (!isUnique(playerIds)) return invalid;
+  if (players.data.length > MAX_PLAYERS || !isUnique(playerIds)) return invalid;
   if (!areDistinctMembers(barred.data, playerIds)) return invalid;
   if (lastJudgment.data !== null && !playerIds.includes(lastJudgment.data.playerId)) return invalid;
 
@@ -143,7 +173,8 @@ export function parseRoomState(raw: unknown): Parsed<RoomState> {
 
   switch (raw.phase) {
     case 'idle':
-      return ok({ ...base.data, phase: 'idle' });
+      if (typeof raw.interrupted !== 'boolean') return invalid;
+      return ok({ ...base.data, phase: 'idle', interrupted: raw.interrupted });
     case 'armed': {
       if (!isFiniteNumber(raw.armedAt)) return invalid;
       const candidates = parseList(raw.candidates, parseCandidate);
@@ -186,6 +217,12 @@ export function parsePlayerMessage(raw: unknown): Parsed<PlayerMessage> {
       return isFiniteNumber(raw.clientAt) && isCount(raw.opening)
         ? ok({ type: 'buzz', clientAt: raw.clientAt, opening: raw.opening })
         : invalid;
+    case 'rejoin':
+      return isToken(raw.playerId)
+        ? ok({ type: 'rejoin', playerId: raw.playerId as PlayerId })
+        : invalid;
+    case 'rejoinProof':
+      return isToken(raw.proof) ? ok({ type: 'rejoinProof', proof: raw.proof }) : invalid;
     default:
       return invalid;
   }
@@ -209,6 +246,22 @@ export function parseHostMessage(raw: unknown): Parsed<HostMessage> {
     }
     case 'roomClosed':
       return ok({ type: 'roomClosed' });
+    case 'seatGranted':
+      return isToken(raw.seatSecret)
+        ? ok({ type: 'seatGranted', seatSecret: raw.seatSecret })
+        : invalid;
+    case 'rejoinChallenge':
+      return isToken(raw.challenge)
+        ? ok({ type: 'rejoinChallenge', challenge: raw.challenge })
+        : invalid;
+    case 'rejoinRejected':
+      return isRejoinError(raw.reason)
+        ? ok({ type: 'rejoinRejected', reason: raw.reason })
+        : invalid;
+    case 'seatReplaced':
+      return ok({ type: 'seatReplaced' });
+    case 'playerRemoved':
+      return ok({ type: 'playerRemoved' });
     default:
       return invalid;
   }

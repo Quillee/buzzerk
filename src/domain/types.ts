@@ -7,7 +7,13 @@ export const MAX_NAME_LENGTH = 20;
 export const BUZZ_WINDOW_MS = 150;
 export const POINTS_PER_CORRECT = 1;
 
-export type Player = { readonly id: PlayerId; readonly name: string; readonly score: number };
+export type Presence = 'connected' | 'away';
+export type Player = {
+  readonly id: PlayerId;
+  readonly name: string;
+  readonly score: number;
+  readonly presence: Presence;
+};
 export type Barred = {
   readonly playerId: PlayerId;
   readonly reason: 'incorrect' | 'joinedLate';
@@ -34,7 +40,7 @@ export type RoomBase = {
   readonly lastJudgment: Judgment | null;
 };
 export type RoomState =
-  | (RoomBase & { readonly phase: 'idle' })
+  | (RoomBase & { readonly phase: 'idle'; readonly interrupted: boolean })
   | (RoomBase & {
       readonly phase: 'armed';
       readonly armedAt: number;
@@ -46,6 +52,10 @@ export type RoomState =
 export type RoomEvent =
   | { readonly type: 'playerJoined'; readonly player: Pick<Player, 'id' | 'name'> }
   | { readonly type: 'playerLeft'; readonly playerId: PlayerId }
+  | { readonly type: 'playerAway'; readonly playerId: PlayerId }
+  | { readonly type: 'playerBack'; readonly playerId: PlayerId }
+  | { readonly type: 'playerRemoved'; readonly playerId: PlayerId }
+  | { readonly type: 'roomRestored' }
   | { readonly type: 'armed'; readonly at: number }
   | {
       readonly type: 'buzzReceived';

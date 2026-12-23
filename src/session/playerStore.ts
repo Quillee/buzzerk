@@ -106,6 +106,12 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
       case 'roomClosed':
         handleRoomClosed();
         return;
+      case 'seatGranted':
+      case 'rejoinChallenge':
+      case 'rejoinRejected':
+      case 'seatReplaced':
+      case 'playerRemoved':
+        return;
       default: {
         const unreachable: never = message;
         return unreachable;

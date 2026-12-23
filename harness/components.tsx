@@ -136,6 +136,7 @@ const hostStore = createStore<HostState>()(() => ({
     barred: [],
     lastJudgment: null,
     phase: 'idle',
+    interrupted: false,
   },
   arm: ignore,
   judge: ignore,

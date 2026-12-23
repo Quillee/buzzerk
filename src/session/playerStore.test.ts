@@ -14,13 +14,15 @@ const BOB = 'bob' as PlayerId;
 const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 function base(opening: number, barred: readonly Barred[] = []): RoomBase {
+  const { code, lastJudgment } = createRoom(CODE);
   return {
-    ...createRoom(CODE),
-    players: [
-      { id: ANN, name: 'Ann', score: 0 },
-      { id: BOB, name: 'Bob', score: 0 },
-    ],
+    code,
     started: true,
+    lastJudgment,
+    players: [
+      { id: ANN, name: 'Ann', score: 0, presence: 'connected' },
+      { id: BOB, name: 'Bob', score: 0, presence: 'connected' },
+    ],
     opening,
     barred,
   };
@@ -40,7 +42,11 @@ function armed(opening: number, { pressed = [], barred = [] }: ArmedOptions = {}
   };
 }
 
-const idle = (opening: number): RoomState => ({ ...base(opening), phase: 'idle' });
+const idle = (opening: number): RoomState => ({
+  ...base(opening),
+  phase: 'idle',
+  interrupted: false,
+});
 
 const over = (opening: number): RoomState => ({
   ...base(opening),

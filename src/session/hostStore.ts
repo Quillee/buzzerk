@@ -287,6 +287,9 @@ export function createHostStore(deps: HostStoreDeps): HostStore {
       case 'buzz':
         handleBuzz(peer, message.clientAt, message.opening);
         return;
+      case 'rejoin':
+      case 'rejoinProof':
+        return;
       default: {
         const unreachable: never = message;
         return unreachable;

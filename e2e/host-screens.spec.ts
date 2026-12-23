@@ -415,6 +415,7 @@ test.describe('host layout with names of every width', () => {
       id: `p${index}` as PlayerId,
       name: index === 0 ? name : `${name.slice(0, -2)}${String(index).padStart(2, '0')}`,
       score: 1,
+      presence: 'connected' as const,
     }));
     const id = 'p0' as PlayerId;
     const standings = players.map((player) => ({ ...player, playerId: player.id }));
@@ -428,13 +429,13 @@ test.describe('host layout with names of every width', () => {
       standings: standings.map((entry, index) => ({ ...entry, score: index < winners ? 1 : 0 })),
     });
     return [
-      ['lobby', { ...base, phase: 'idle', started: false }],
+      ['lobby', { ...base, phase: 'idle', interrupted: false, started: false }],
       ['armed', armed],
       ['locked', { ...base, phase: 'locked', winnerId: id }],
       ['reopened', { ...armed, opening: 2, lastJudgment: wrong }],
-      ['right', { ...base, phase: 'idle', lastJudgment: right }],
-      ['all-wrong', { ...base, phase: 'idle', lastJudgment: wrong }],
-      ['ended', { ...base, phase: 'idle' }],
+      ['right', { ...base, phase: 'idle', interrupted: false, lastJudgment: right }],
+      ['all-wrong', { ...base, phase: 'idle', interrupted: false, lastJudgment: wrong }],
+      ['ended', { ...base, phase: 'idle', interrupted: false }],
       ['no-winner', over(0)],
       ['one-winner', over(1)],
       ['three-winners', over(3)],

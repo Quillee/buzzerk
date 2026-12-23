@@ -2223,12 +2223,13 @@ describe('session stores', () => {
 
       expect(host.getState().room).toEqual({
         code: CODE,
-        players: [{ id: 'b', name: 'Bob', score: 0 }],
+        players: [{ id: 'b', name: 'Bob', score: 0, presence: 'connected' }],
         started: true,
         opening: 1,
         barred: [],
         lastJudgment: null,
         phase: 'idle',
+        interrupted: false,
       });
       const lastForB = stub.sent.filter((entry) => entry.peer === 'b').at(-1);
       expect(lastForB?.message).toEqual({ type: 'snapshot', state: host.getState().room });
@@ -2249,16 +2250,18 @@ describe('session stores', () => {
 
       stub.connect('b');
       stub.receive('b', { type: 'join', name: 'Ann' });
-      expect(host.getState().room.players).toEqual([{ id: 'b', name: 'Ann', score: 0 }]);
+      expect(host.getState().room.players).toEqual([
+        { id: 'b', name: 'Ann', score: 0, presence: 'connected' },
+      ]);
     });
   });
 
   describe('views', () => {
     const [ann, bob, cat] = ['ann' as PlayerId, 'bob' as PlayerId, 'cat' as PlayerId] as const;
     const players = [
-      { id: ann, name: 'Ann', score: 0 },
-      { id: bob, name: 'Bob', score: 0 },
-      { id: cat, name: 'Cat', score: 0 },
+      { id: ann, name: 'Ann', score: 0, presence: 'connected' as const },
+      { id: bob, name: 'Bob', score: 0, presence: 'connected' as const },
+      { id: cat, name: 'Cat', score: 0, presence: 'connected' as const },
     ];
     const base: RoomBase = {
       code: CODE,

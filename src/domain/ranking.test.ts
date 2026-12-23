@@ -78,8 +78,8 @@ describe('winnersOf', () => {
 describe('toStandings', () => {
   it('turns room players into standing entries in join order', () => {
     const players = [
-      { id: 'b' as PlayerId, name: 'Bob', score: 0 },
-      { id: 'a' as PlayerId, name: 'Ann', score: 4 },
+      { id: 'b' as PlayerId, name: 'Bob', score: 0, presence: 'connected' as const },
+      { id: 'a' as PlayerId, name: 'Ann', score: 4, presence: 'connected' as const },
     ];
     expect(toStandings(players)).toEqual([
       { playerId: 'b', name: 'Bob', score: 0 },

@@ -22,12 +22,13 @@ const ME = id('me');
 const RIVAL = id('p2');
 
 const PLAYERS: readonly Player[] = [
-  { id: ME, name: 'Me', score: 2 },
-  { id: RIVAL, name: WIDE_NAME, score: 3 },
+  { id: ME, name: 'Me', score: 2, presence: 'connected' },
+  { id: RIVAL, name: WIDE_NAME, score: 3, presence: 'connected' },
   ...Array.from({ length: 10 }, (_, index) => ({
     id: id(`p${index + 3}`),
     name: `Long player names ${String(index + 3).padStart(2, '0')}`,
     score: 1,
+    presence: 'connected' as const,
   })),
 ];
 
@@ -53,7 +54,12 @@ const locked = (winnerId: PlayerId, extra: Partial<RoomBase> = {}): RoomState =>
   phase: 'locked',
   winnerId,
 });
-const idle = (extra: Partial<RoomBase> = {}): RoomState => ({ ...BASE, ...extra, phase: 'idle' });
+const idle = (extra: Partial<RoomBase> = {}): RoomState => ({
+  ...BASE,
+  ...extra,
+  phase: 'idle',
+  interrupted: false,
+});
 const over: RoomState = {
   ...BASE,
   phase: 'over',
@@ -266,7 +272,7 @@ test('the hidden score unit does not stretch a short page', async ({ page }) => 
 
 const LAST_ME: readonly Player[] = [
   ...PLAYERS.filter((player) => player.id !== ME),
-  { id: ME, name: 'Me', score: 0 },
+  { id: ME, name: 'Me', score: 0, presence: 'connected' },
 ];
 const overWith = (players: readonly Player[], score?: number): RoomState => ({
   ...over,

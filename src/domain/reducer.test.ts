@@ -16,7 +16,13 @@ import {
 
 const CODE = 'ABCD' as RoomCode;
 const pid = (s: string) => s as PlayerId;
-const player = (id: string, name = id, score = 0): Player => ({ id: pid(id), name, score });
+const player = (id: string, name = id, score = 0): Player => ({
+  id: pid(id),
+  name,
+  score,
+  presence: 'connected',
+});
+const away = (p: Player): Player => ({ ...p, presence: 'away' });
 const candidate = (id: string, correctedAt: number): BuzzCandidate => ({
   playerId: pid(id),
   correctedAt,
@@ -51,10 +57,12 @@ const base = (players: readonly Player[], extras: Extras): RoomBase => ({
 const lobby = (players: readonly Player[]): RoomState => ({
   ...base(players, { started: false, opening: 0 }),
   phase: 'idle',
+  interrupted: false,
 });
 const idle = (players: readonly Player[], extras: Extras = {}): RoomState => ({
   ...base(players, extras),
   phase: 'idle',
+  interrupted: false,
 });
 const armed = (
   players: readonly Player[],
@@ -113,6 +121,7 @@ describe('createRoom', () => {
   it('creates an idle room with the given code and no players', () => {
     expect(createRoom(CODE)).toEqual({
       phase: 'idle',
+      interrupted: false,
       code: CODE,
       players: [],
       started: false,
@@ -647,7 +656,7 @@ describe('events that do not fit the phase', () => {
 
 describe('joining in each phase', () => {
   it('starts everyone at zero points, whatever the event carries', () => {
-    const carriesScore = { id: pid('b'), name: 'b', score: 9 };
+    const carriesScore = { id: pid('b'), name: 'b', score: 9, presence: 'connected' as const };
     const event: RoomEvent = { type: 'playerJoined', player: carriesScore };
     expect(reduceRoom(idle([a]), event)).toEqual(idle([a, b]));
   });
@@ -956,5 +965,254 @@ describe('purity', () => {
         for (const event of events) reduceRoom(state, event);
       }
     }).not.toThrow();
+  });
+});
+
+const wentAway = (id: string): RoomEvent => ({ type: 'playerAway', playerId: pid(id) });
+const cameBack = (id: string): RoomEvent => ({ type: 'playerBack', playerId: pid(id) });
+const removed = (id: string): RoomEvent => ({ type: 'playerRemoved', playerId: pid(id) });
+const restored: RoomEvent = { type: 'roomRestored' };
+
+describe('presence', () => {
+  const a = player('a', 'Ann', 3);
+  const b = player('b', 'Bo');
+
+  it('adds a joining player as connected', () => {
+    expect(reduceRoom(lobby([a]), joined('b', 'Bo'))).toEqual(lobby([a, b]));
+  });
+
+  it('marks a player away and keeps their score and place', () => {
+    expect(reduceRoom(idle([a, b]), wentAway('a'))).toEqual(idle([away(a), b]));
+  });
+
+  it('ignores away for an unknown or already away player', () => {
+    const state = idle([away(a), b]);
+    expect(reduceRoom(state, wentAway('a'))).toBe(state);
+    expect(reduceRoom(state, wentAway('z'))).toBe(state);
+  });
+
+  it('marks an away player connected again', () => {
+    expect(reduceRoom(idle([away(a), b]), cameBack('a'))).toEqual(idle([a, b]));
+  });
+
+  it('ignores back for an unknown or connected player', () => {
+    const state = idle([a, b]);
+    expect(reduceRoom(state, cameBack('a'))).toBe(state);
+    expect(reduceRoom(state, cameBack('z'))).toBe(state);
+  });
+
+  it('keeps a buzz already received when the player goes away', () => {
+    const state = armed([a, b], 1000, [candidate('a', 1010)]);
+    expect(reduceRoom(state, wentAway('a'))).toEqual(
+      armed([away(a), b], 1000, [candidate('a', 1010)]),
+    );
+  });
+
+  it('keeps the win when the winner goes away', () => {
+    const state = locked([a, b], 'a', { barred: [barred('b', 'joinedLate')] });
+    expect(reduceRoom(state, wentAway('a'))).toEqual(
+      locked([away(a), b], 'a', { barred: [barred('b', 'joinedLate')] }),
+    );
+  });
+
+  it('keeps standings and the judgment to undo when a player goes away', () => {
+    const lastJudgment = judgment('a', 'correct');
+    expect(reduceRoom(idle([a, b], { lastJudgment }), wentAway('a'))).toEqual(
+      idle([away(a), b], { lastJudgment }),
+    );
+    const standings = [standing('a', 'Ann', 3), standing('b', 'Bo', 0)];
+    expect(reduceRoom(over([a, b], standings), wentAway('b'))).toEqual(
+      over([a, away(b)], standings),
+    );
+  });
+
+  it('lets an away player come back to a locked room and win', () => {
+    const state = reduceRoom(locked([a, b], 'a'), wentAway('a'));
+    expect(reduceRoom(state, cameBack('a'))).toEqual(locked([a, b], 'a'));
+  });
+
+  it('does not let an away player be rejoined by name', () => {
+    expect(checkJoin(idle([away(a)]), 'ann')).toEqual({ success: false, error: 'nameTaken' });
+  });
+
+  it('keeps an away player counted in the room limit', () => {
+    const full = idle([away(player('p0')), ...twelvePlayers().slice(1)]);
+    expect(checkJoin(full, 'Zed')).toEqual({ success: false, error: 'roomFull' });
+  });
+
+  it('arms when at least one player is connected', () => {
+    expect(reduceRoom(lobby([away(a), b]), armAt(1000))).toEqual(armed([away(a), b], 1000, []));
+  });
+
+  it('does not arm when every player is away', () => {
+    const state = lobby([away(a), away(b)]);
+    expect(reduceRoom(state, armAt(1000))).toBe(state);
+  });
+});
+
+describe('playerRemoved', () => {
+  const a = player('a', 'Ann', 3);
+  const b = player('b', 'Bo');
+  const c = player('c', 'Cy');
+
+  it('removes an away player and frees the name', () => {
+    const state = reduceRoom(idle([away(a), b]), removed('a'));
+    expect(state).toEqual(idle([b]));
+    expect(checkJoin(state, 'Ann')).toEqual({ success: true, data: 'Ann' });
+  });
+
+  it('refuses to remove a connected player', () => {
+    const state = idle([a, b]);
+    expect(reduceRoom(state, removed('a'))).toBe(state);
+  });
+
+  it('ignores an unknown player', () => {
+    const state = idle([away(a), b]);
+    expect(reduceRoom(state, removed('z'))).toBe(state);
+  });
+
+  it('ends the question when the away winner is removed', () => {
+    expect(reduceRoom(locked([away(a), b, c], 'a'), removed('a'))).toEqual(idle([b, c]));
+  });
+
+  it('drops the away player from lockouts and the buzzes taken', () => {
+    const state = armed([away(a), b, c], 2000, [candidate('a', 2010), candidate('b', 2020)], {
+      opening: 2,
+      barred: [barred('a'), barred('c')],
+    });
+    expect(reduceRoom(state, removed('a'))).toEqual(
+      armed([b, c], 2000, [candidate('b', 2020)], { opening: 2, barred: [barred('c')] }),
+    );
+  });
+
+  it('keeps an old score in the standings after removal', () => {
+    const standings = [standing('a', 'Ann', 3), standing('b', 'Bo', 0)];
+    expect(reduceRoom(over([away(a), b], standings), removed('a'))).toEqual(over([b], standings));
+  });
+});
+
+describe('roomRestored', () => {
+  const a = player('a', 'Ann', 3);
+  const b = player('b', 'Bo');
+  const allAway = (players: readonly Player[]) => players.map(away);
+
+  it('marks every player away', () => {
+    expect(reduceRoom(lobby([a, b]), restored)).toEqual(lobby(allAway([a, b])));
+  });
+
+  it('closes an open buzzer and drops unfinished buzzes, keeping the question', () => {
+    const extras = { opening: 4, barred: [barred('b')], lastJudgment: judgment('b', 'incorrect') };
+    const state = armed([a, b], 2000, [candidate('a', 2010)], extras);
+    expect(reduceRoom(state, restored)).toEqual({
+      ...idle(allAway([a, b]), extras),
+      interrupted: true,
+    });
+  });
+
+  it('keeps a decided winner', () => {
+    const state = locked([a, b], 'a', { opening: 4, barred: [barred('b', 'joinedLate')] });
+    expect(reduceRoom(state, restored)).toEqual(
+      locked(allAway([a, b]), 'a', { opening: 4, barred: [barred('b', 'joinedLate')] }),
+    );
+  });
+
+  it('keeps standings and the end of the game', () => {
+    const standings = [standing('a', 'Ann', 3)];
+    expect(reduceRoom(over([a], standings), restored)).toEqual(over(allAway([a]), standings));
+  });
+
+  it('does not touch scores or the opening number', () => {
+    const state = reduceRoom(idle([a, b], { opening: 7 }), restored);
+    expect(state.players.map((p) => p.score)).toEqual([3, 0]);
+    expect(state.opening).toBe(7);
+  });
+
+  it('returns the same state for a room that is already restored', () => {
+    const state = idle(allAway([a, b]));
+    expect(reduceRoom(state, restored)).toBe(state);
+    expect(reduceRoom(idle([]), restored)).toEqual(idle([]));
+  });
+
+  it('lets players return one by one and the host arm again', () => {
+    const state = reduceRoom(armed([a, b], 2000, [candidate('a', 2010)]), restored);
+    const back = reduceRoom(state, cameBack('a'));
+    expect(reduceRoom(back, armAt(3000))).toMatchObject({ phase: 'armed', opening: 2 });
+  });
+});
+
+describe('interrupted question', () => {
+  const a = player('a', 'Ann', 3);
+  const b = player('b', 'Bo');
+  const c = player('c', 'Cy');
+  const interruptedIdle = (players: readonly Player[], extras: Extras = {}): RoomState => ({
+    ...base(players, extras),
+    phase: 'idle',
+    interrupted: true,
+  });
+  const mid = { opening: 2, barred: [barred('b')], lastJudgment: judgment('b', 'incorrect') };
+
+  it('is set when a restore closes an open buzzer, keeping lockouts', () => {
+    const state = armed([a, b], 2000, [candidate('a', 2010)], mid);
+    expect(reduceRoom(state, restored)).toEqual(interruptedIdle([a, b].map(away), mid));
+  });
+
+  it('reopens the same question on arm: bars stay and the opening goes up', () => {
+    const restoredRoom = reduceRoom(armed([a, b], 2000, [], mid), restored);
+    const back = reduceRoom(reduceRoom(restoredRoom, cameBack('a')), cameBack('b'));
+    const reopened = reduceRoom(back, armAt(3000));
+    expect(reopened).toEqual(armed([a, b], 3000, [], { ...mid, opening: 3 }));
+    const pressed = reduceRoom(reopened, {
+      type: 'buzzReceived',
+      playerId: pid('b'),
+      correctedAt: 3010,
+      opening: 3,
+    });
+    expect(pressed).toBe(reopened);
+  });
+
+  it('still needs a connected player to reopen', () => {
+    const state = interruptedIdle([away(a), away(b)], mid);
+    expect(reduceRoom(state, armAt(3000))).toBe(state);
+  });
+
+  it('bars a player who joins before the question reopens', () => {
+    const state = reduceRoom(interruptedIdle([a, b]), joined('c'));
+    expect(state).toMatchObject({ barred: [barred('c', 'joinedLate')], interrupted: true });
+    expect(reduceRoom(state, armAt(3000))).toMatchObject({ barred: [barred('c', 'joinedLate')] });
+  });
+
+  it('starts a new question from a normal idle, clearing bars', () => {
+    expect(reduceRoom(idle([a, b], mid), armAt(3000))).toEqual(
+      armed([a, b], 3000, [], { opening: 3 }),
+    );
+  });
+
+  it('is cleared when the host ends the question', () => {
+    expect(reduceRoom(interruptedIdle([a, b], mid), { type: 'questionEnded' })).toEqual(
+      idle([a, b], { ...mid, barred: [], lastJudgment: null }),
+    );
+  });
+
+  it('keeps ignoring questionEnded in a normal idle', () => {
+    const state = idle([a, b]);
+    expect(reduceRoom(state, { type: 'questionEnded' })).toBe(state);
+  });
+
+  it('keeps its value when an idle room is restored', () => {
+    const state = interruptedIdle([away(a), away(c)]);
+    expect(reduceRoom(state, restored)).toBe(state);
+    expect(reduceRoom(interruptedIdle([a]), restored)).toEqual(interruptedIdle([away(a)]));
+    expect(reduceRoom(idle([a]), restored)).toEqual(idle([away(a)]));
+  });
+
+  it('leaves a locked room as it was, apart from presence', () => {
+    expect(reduceRoom(locked([a, b], 'a', mid), restored)).toEqual(
+      locked([a, b].map(away), 'a', mid),
+    );
+  });
+
+  it('is false after a game ends and a new one starts', () => {
+    const ended = reduceRoom(interruptedIdle([a], { started: true }), { type: 'gameEnded' });
+    expect(reduceRoom(ended, { type: 'newGameStarted' })).toMatchObject({ interrupted: false });
   });
 });
