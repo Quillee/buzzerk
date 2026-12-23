@@ -28,6 +28,8 @@ export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
         <GameOverScreen standings={finalStandings} playerId={playerId} />
       );
     case 'hostGone':
+    case 'reconnecting':
+    case 'seatLost':
       return <HostGoneScreen finalStandings={finalStandings} playerId={playerId} onLeave={close} />;
     case 'roomClosed':
       return (

@@ -51,7 +51,14 @@ export function overRoom(players: readonly Player[]): RoomState {
 
 type PlayerData = Pick<
   PlayerState,
-  'status' | 'error' | 'joinError' | 'playerId' | 'room' | 'pressedOpening'
+  | 'status'
+  | 'error'
+  | 'joinError'
+  | 'reason'
+  | 'graceEndsAt'
+  | 'playerId'
+  | 'room'
+  | 'pressedOpening'
 >;
 
 export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
@@ -59,6 +66,8 @@ export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
     status: 'idle',
     error: null,
     joinError: null,
+    reason: null,
+    graceEndsAt: null,
     playerId: null,
     room: null,
     pressedOpening: null,
@@ -69,6 +78,9 @@ export function createFakePlayerStore(data: Partial<PlayerData> = {}) {
     join: vi.fn(async () => undefined),
     buzz: vi.fn(),
     close: vi.fn(),
+    retry: vi.fn(),
+    offersFor: vi.fn(() => []),
+    claimSeat: vi.fn(),
   }));
 }
 
