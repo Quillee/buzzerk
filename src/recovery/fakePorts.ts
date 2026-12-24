@@ -63,7 +63,13 @@ export function createFakeCrypto(): ProofCrypto {
   };
 }
 
-export function createMemoryRoomLock(options: { readonly available?: boolean } = {}): RoomLock {
+type MemoryLockOptions = {
+  readonly available?: boolean;
+  // Frees a released lock later, as a browser does; by default the lock is free at once.
+  readonly deferRelease?: (done: () => void) => void;
+};
+
+export function createMemoryRoomLock(options: MemoryLockOptions = {}): RoomLock {
   const held = new Map<RoomCode, symbol>();
   const available = options.available ?? true;
   return {
@@ -74,9 +80,15 @@ export function createMemoryRoomLock(options: { readonly available?: boolean } =
       held.set(code, owner);
       return Promise.resolve(
         ok({
-          release: () => {
-            if (held.get(code) === owner) held.delete(code);
-          },
+          release: () =>
+            new Promise<void>((settle) => {
+              const free = () => {
+                if (held.get(code) === owner) held.delete(code);
+                settle();
+              };
+              if (options.deferRelease === undefined) free();
+              else options.deferRelease(free);
+            }),
         }),
       );
     },

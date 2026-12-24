@@ -1,8 +1,17 @@
-import type { HostStartPlan, ResumeError } from '../session/hostRecovery';
+import type { HostStartPlan } from '../session/hostRecovery';
 import { ScreenHeading } from './ScreenHeading';
 
+// A saved room can also vanish between the offer and the click.
+export type StartScreenPlan =
+  | Exclude<HostStartPlan, { readonly kind: 'cannotResume' }>
+  | {
+      readonly kind: 'cannotResume';
+      readonly reason:
+        Extract<HostStartPlan, { readonly kind: 'cannotResume' }>['reason'] | 'missing';
+    };
+
 type HostStartScreenProps = {
-  readonly plan: HostStartPlan;
+  readonly plan: StartScreenPlan;
   readonly onResume: () => void;
   readonly onStartNew: () => void;
 };
@@ -60,7 +69,9 @@ function countText(count: number): string {
   return count === 1 ? '1 player' : `${count} players`;
 }
 
-function cannotResumeText(reason: Exclude<ResumeError, 'none' | 'openElsewhere'>): string {
+function cannotResumeText(
+  reason: Extract<StartScreenPlan, { kind: 'cannotResume' }>['reason'],
+): string {
   switch (reason) {
     case 'corrupt':
     case 'wrongVersion':
@@ -72,6 +83,8 @@ function cannotResumeText(reason: Exclude<ResumeError, 'none' | 'openElsewhere'>
       return 'The saved room is dated in the future, so it cannot be resumed.';
     case 'storageUnavailable':
       return 'This browser cannot read the saved room, so it cannot be resumed.';
+    case 'missing':
+      return 'The saved room is gone, so it cannot be resumed.';
     case 'locksUnavailable':
       return 'This page cannot lock the room, so it cannot be resumed here.';
     default: {

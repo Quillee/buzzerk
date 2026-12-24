@@ -194,7 +194,7 @@ function lockSpy(inner: RoomLock, events: string[]): RoomLock {
       const handle: LockHandle = {
         release: () => {
           events.push('release');
-          result.data.release();
+          return result.data.release();
         },
       };
       return { success: true, data: handle };
@@ -1172,5 +1172,53 @@ describe('host room recovery', () => {
 
       expect(host.getState().persistence).toBe('saved');
     });
+  });
+});
+
+describe('closing a host room', () => {
+  const deferred = () => createMemoryRoomLock({ deferRelease: (done) => queueMicrotask(done) });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('settles close() only once the room lock is free', async () => {
+    const network = createFakeNetwork();
+    const browser = newBrowser({ lock: deferred() });
+    const host = await openNewHost(network, browser);
+
+    const closing = host.getState().close();
+
+    expect(await browser.lock.isHeld(CODE)).toEqual({ success: true, data: true });
+    await closing;
+    expect(await browser.lock.isHeld(CODE)).toEqual({ success: true, data: false });
+  });
+
+  it('settles close() after the lock a still-opening room took is free', async () => {
+    const network = createFakeNetwork();
+    const browser = newBrowser({ lock: deferred() });
+    const host = createHostStore({ ...hostDeps(network, browser), code: CODE });
+
+    await host.getState().close();
+
+    expect(await browser.lock.isHeld(CODE)).toEqual({ success: true, data: false });
+    await settle(0);
+    expect(await browser.lock.isHeld(CODE)).toEqual({ success: true, data: false });
+  });
+
+  it('returns the same settled promise when closed twice', async () => {
+    const network = createFakeNetwork();
+    const browser = newBrowser({ lock: deferred() });
+    const host = await openNewHost(network, browser);
+
+    const first = host.getState().close();
+    const second = host.getState().close();
+    await second;
+
+    expect(await browser.lock.isHeld(CODE)).toEqual({ success: true, data: false });
+    await first;
   });
 });

@@ -11,10 +11,14 @@ import {
   createPlayerSeats,
 } from '../recovery/savedSessions';
 import { systemClock } from '../session/clock';
-import type { AppRecovery } from './context';
+import { RECOVERY_OFF, type AppRecovery } from './context';
 
 export function createBrowserRecovery(secure: boolean = window.isSecureContext): AppRecovery {
-  const base = {
+  if (!secure) return RECOVERY_OFF;
+  const local = createLocalStore();
+  const session = createSessionStore();
+  return {
+    kind: 'on',
     clock: systemClock,
     crypto: createBrowserCrypto(),
     random: createBrowserRandom(),
@@ -24,12 +28,6 @@ export function createBrowserRecovery(secure: boolean = window.isSecureContext):
         window.clearTimeout(handle as number);
       },
     },
-  };
-  if (!secure) return base;
-  const local = createLocalStore();
-  const session = createSessionStore();
-  return {
-    ...base,
     seats: createPlayerSeats({ local, session, clock: systemClock }),
     host: {
       rooms: createHostRoomSave({ store: local, clock: systemClock }),

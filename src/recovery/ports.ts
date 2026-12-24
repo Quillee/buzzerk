@@ -19,7 +19,8 @@ export type ProofCrypto = {
 };
 
 export type LockError = 'held' | 'unavailable';
-export type LockHandle = { readonly release: () => void };
+// release() settles once the lock is really free, which the browser does a little after the call.
+export type LockHandle = { readonly release: () => Promise<void> };
 export type RoomLock = {
   readonly acquire: (code: RoomCode) => Promise<Result<LockHandle, LockError>>;
   readonly isHeld: (code: RoomCode) => Promise<Result<boolean, 'unavailable'>>;

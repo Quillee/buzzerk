@@ -98,18 +98,25 @@ export function createBrowserRoomLock(
           resolve(err('unavailable'));
           return;
         }
-        locks
-          .request(roomLockName(code), { ifAvailable: true }, (lock) => {
-            if (lock === null) {
-              resolve(err('held'));
-              return undefined;
-            }
-            return new Promise<void>((release) => {
-              const handle: LockHandle = { release: () => release() };
-              resolve(ok(handle));
-            });
-          })
-          .catch(() => resolve(err('unavailable')));
+        const requested = locks.request(roomLockName(code), { ifAvailable: true }, (lock) => {
+          if (lock === null) {
+            resolve(err('held'));
+            return undefined;
+          }
+          return new Promise<void>((release) => {
+            const handle: LockHandle = {
+              release: () => {
+                release();
+                return requested.then(
+                  () => undefined,
+                  () => undefined,
+                );
+              },
+            };
+            resolve(ok(handle));
+          });
+        });
+        requested.catch(() => resolve(err('unavailable')));
       }),
     isHeld: async (code) => {
       const locks = locksOrNull();

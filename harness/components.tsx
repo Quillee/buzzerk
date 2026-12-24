@@ -147,7 +147,7 @@ const hostStore = createStore<HostState>()(() => ({
   removePlayer: ignore,
   startNewGame: ignore,
   closeRoom: ignore,
-  close: ignore,
+  close: () => Promise.resolve(),
 }));
 window.showHostRoom = (room) => {
   hostStore.setState({ room });

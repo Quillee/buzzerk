@@ -4,18 +4,22 @@ import type { Transport } from '../domain/transport';
 import type { RoomCode } from '../domain/types';
 import { systemClock } from '../session/clock';
 import { createHostStore, resumeHostRoom, type HostStore } from '../session/hostStore';
-import { planHostStart, type HostStartPlan, type ResumeError } from '../session/hostRecovery';
+import { planHostStart, type ResumeError } from '../session/hostRecovery';
+import type { StartScreenPlan } from '../screens/HostStartScreen';
 import type { AppRecovery } from './context';
 
 const MAX_CODE_TAKEN_RETRIES = 3;
 export const GETTING_BACK_LIMIT_MS = 2 * 60_000;
 export const GETTING_BACK_RETRY_MS = 2_000;
+// A refreshed tab may meet its own lock just before the browser lets go of it.
+export const HELD_LOCK_RETRY_MS = 300;
+export const HELD_LOCK_RETRIES = 5;
 
 export type HostSession =
   | { readonly kind: 'opening' }
   | {
       readonly kind: 'choosing';
-      readonly plan: HostStartPlan;
+      readonly plan: StartScreenPlan;
       readonly onResume: () => void;
       readonly onStartNew: () => void;
     }
@@ -30,8 +34,7 @@ export type HostSession =
 
 type Intent =
   | { readonly kind: 'auto' }
-  // The saved room to delete once the new one has opened.
-  | { readonly kind: 'new'; readonly discard?: RoomCode }
+  | { readonly kind: 'new' }
   | { readonly kind: 'resume'; readonly code: RoomCode };
 
 type Run = { readonly id: number; readonly intent: Intent };
@@ -39,10 +42,10 @@ type Shown = { readonly id: number; readonly session: HostSession };
 
 const OPENING: HostSession = { kind: 'opening' };
 
-function planAfterFailure(error: ResumeError, code: RoomCode): HostStartPlan | null {
+function planAfterFailure(error: ResumeError, code: RoomCode): StartScreenPlan {
   switch (error) {
     case 'none':
-      return null;
+      return { kind: 'cannotResume', reason: 'missing' };
     case 'openElsewhere':
       return { kind: 'openElsewhere', code };
     case 'corrupt':
@@ -62,11 +65,10 @@ function planAfterFailure(error: ResumeError, code: RoomCode): HostStartPlan | n
 
 // The host store is made in the effect and every run closes what it made, so StrictMode's second
 // run and a restore from the back-forward cache never leave two hosts for one room. Runs that
-// need the room lock go one after another: the next starts once the last has let go of it.
-export function useHostSession(
-  transport: Transport,
-  recovery: AppRecovery | undefined,
-): HostSession {
+// need the room lock go one after another: the next starts only once the last has closed its
+// store and the browser has really freed the lock. A refreshed tab that still finds its own
+// room locked tries again for a moment, because the old page's lock may be on its way out.
+export function useHostSession(transport: Transport, recovery: AppRecovery): HostSession {
   const [run, setRun] = useState<Run>({ id: 0, intent: { kind: 'auto' } });
   const [shown, setShown] = useState<Shown | null>(null);
   const codeTakenRetries = useRef(0);
@@ -81,15 +83,21 @@ export function useHostSession(
     let active: HostStore | null = null;
     let unsubscribe: (() => void) | null = null;
     let retryHandle: unknown = null;
-    const clock = recovery?.clock ?? systemClock;
-    const host = recovery?.host;
-    const ports =
-      recovery === undefined
-        ? {}
-        : { random: recovery.random, crypto: recovery.crypto, ...(host ? { recovery: host } : {}) };
+    let wakeSleeper: (() => void) | null = null;
+    const on = recovery.kind === 'on' ? recovery : null;
+    const clock = on?.clock ?? systemClock;
+    const host = on?.host;
+    const ports = on === null ? {} : { random: on.random, crypto: on.crypto, recovery: on.host };
 
     const show = (session: HostSession) => {
       if (!cancelled) setShown({ id: run.id, session });
+    };
+
+    const afterAll = (...pending: readonly Promise<void>[]) => {
+      queue.current = Promise.all([queue.current, ...pending]).then(
+        () => undefined,
+        () => undefined,
+      );
     };
 
     const enqueue = (task: () => Promise<void>): void => {
@@ -97,11 +105,27 @@ export function useHostSession(
       queue.current = next.catch(() => undefined);
     };
 
-    const stopRetrying = () => {
+    const stopTimer = () => {
       if (retryHandle === null) return;
-      recovery?.timers.clearTimeout(retryHandle);
+      on?.timers.clearTimeout(retryHandle);
       retryHandle = null;
+      wakeSleeper?.();
+      wakeSleeper = null;
     };
+
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (on === null) {
+          resolve();
+          return;
+        }
+        wakeSleeper = resolve;
+        retryHandle = on.timers.setTimeout(() => {
+          retryHandle = null;
+          wakeSleeper = null;
+          resolve();
+        }, ms);
+      });
 
     const gettingBack = (code: RoomCode, startedAt: number) => {
       const timedOut = clock() - startedAt >= GETTING_BACK_LIMIT_MS;
@@ -113,45 +137,32 @@ export function useHostSession(
           startAgain({ kind: 'resume', code });
         },
         onStartNew: () => {
-          startAgain({ kind: 'new', discard: code });
+          startAgain({ kind: 'new' });
         },
       });
-      if (timedOut || recovery === undefined) return;
-      retryHandle = recovery.timers.setTimeout(() => {
+      if (timedOut || on === null) return;
+      retryHandle = on.timers.setTimeout(() => {
         retryHandle = null;
         enqueue(() => resumeRoom(code, startedAt));
       }, GETTING_BACK_RETRY_MS);
     };
 
-    const adopt = (
-      store: HostStore,
-      origin: 'new' | 'resumed',
-      details: { readonly discard?: RoomCode; readonly startedAt?: number } = {},
-    ) => {
+    const adopt = (store: HostStore, origin: 'new' | 'resumed', startedAt: number) => {
       active = store;
-      let discarded = false;
       unsubscribe = store.subscribe((state) => {
-        if (state.status === 'open' && details.discard !== undefined && !discarded) {
-          discarded = true;
-          host?.rooms.remove(details.discard);
-        }
         if (state.status !== 'failed' || state.error !== 'codeTaken') return;
         if (origin === 'resumed') {
           const { code } = state.room;
           unsubscribe?.();
           unsubscribe = null;
           active = null;
-          store.getState().close();
-          gettingBack(code, details.startedAt ?? clock());
+          afterAll(store.getState().close());
+          gettingBack(code, startedAt);
           return;
         }
         if (codeTakenRetries.current >= MAX_CODE_TAKEN_RETRIES) return;
         codeTakenRetries.current += 1;
-        startAgain(
-          details.discard === undefined
-            ? { kind: 'new' }
-            : { kind: 'new', discard: details.discard },
-        );
+        startAgain({ kind: 'new' });
       });
       show({
         kind: 'hosting',
@@ -168,30 +179,33 @@ export function useHostSession(
       });
     };
 
-    const startNew = (discard?: RoomCode) => {
-      const store = createHostStore({ transport, clock, code: generateRoomCode(), ...ports });
-      adopt(store, 'new', discard === undefined ? {} : { discard });
+    const startNew = () => {
+      adopt(createHostStore({ transport, clock, code: generateRoomCode(), ...ports }), 'new', 0);
     };
 
-    async function resumeRoom(code: RoomCode, startedAt: number): Promise<void> {
+    // Returns false when the room is locked and the caller may try once more.
+    async function resumeRoom(
+      code: RoomCode,
+      startedAt: number,
+      tryAgain?: () => Promise<void>,
+    ): Promise<void> {
       if (host === undefined) return;
       const result = await resumeHostRoom({ transport, clock, ...ports, recovery: host, code });
       if (cancelled) {
-        if (result.success) result.data.getState().close();
+        if (result.success) await result.data.getState().close();
         return;
       }
       if (result.success) {
-        adopt(result.data, 'resumed', { startedAt });
+        adopt(result.data, 'resumed', startedAt);
         return;
       }
-      const plan = planAfterFailure(result.error, code);
-      if (plan === null) {
-        startNew();
+      if (result.error === 'openElsewhere' && tryAgain !== undefined) {
+        await tryAgain();
         return;
       }
       show({
         kind: 'choosing',
-        plan,
+        plan: planAfterFailure(result.error, code),
         onResume: () => {
           startAgain({ kind: 'resume', code });
         },
@@ -201,28 +215,22 @@ export function useHostSession(
       });
     }
 
-    async function begin(intent: Intent): Promise<void> {
-      if (host === undefined) {
-        startNew();
-        return;
-      }
-      if (intent.kind === 'new') {
-        startNew(intent.discard);
-        return;
-      }
-      if (intent.kind === 'resume') {
-        await resumeRoom(intent.code, clock());
-        return;
-      }
+    async function startAutomatically(attempt: number): Promise<void> {
+      if (host === undefined) return;
       const plan = await planHostStart(host);
       if (cancelled) return;
+      const mayWait = attempt < HELD_LOCK_RETRIES;
+      const waitAndPlanAgain = async () => {
+        await sleep(HELD_LOCK_RETRY_MS);
+        if (!cancelled) await startAutomatically(attempt + 1);
+      };
       switch (plan.kind) {
         case 'newRoom':
           startNew();
           return;
         case 'resume':
           if (plan.automatic) {
-            await resumeRoom(plan.code, clock());
+            await resumeRoom(plan.code, clock(), mayWait ? waitAndPlanAgain : undefined);
             return;
           }
           show({
@@ -232,20 +240,20 @@ export function useHostSession(
               startAgain({ kind: 'resume', code: plan.code });
             },
             onStartNew: () => {
-              startAgain({ kind: 'new', discard: plan.code });
+              startAgain({ kind: 'new' });
             },
           });
           return;
         case 'openElsewhere':
+          // Only this tab's own room is worth waiting for; another tab's lock will not lift.
+          if (mayWait && host.tab.get() === plan.code) {
+            await waitAndPlanAgain();
+            return;
+          }
+          show({ kind: 'choosing', plan, onResume: () => undefined, onStartNew: startFresh });
+          return;
         case 'cannotResume':
-          show({
-            kind: 'choosing',
-            plan,
-            onResume: () => undefined,
-            onStartNew: () => {
-              startAgain({ kind: 'new' });
-            },
-          });
+          show({ kind: 'choosing', plan, onResume: () => undefined, onStartNew: startFresh });
           return;
         default: {
           const unreachable: never = plan;
@@ -254,9 +262,25 @@ export function useHostSession(
       }
     }
 
+    const startFresh = () => {
+      startAgain({ kind: 'new' });
+    };
+
+    async function begin(intent: Intent): Promise<void> {
+      if (host === undefined || intent.kind === 'new') {
+        startNew();
+        return;
+      }
+      if (intent.kind === 'resume') {
+        await resumeRoom(intent.code, clock());
+        return;
+      }
+      await startAutomatically(0);
+    }
+
     const closeOnPageHide = () => {
-      stopRetrying();
-      active?.getState().close();
+      stopTimer();
+      if (active !== null) afterAll(active.getState().close());
     };
     const resumeOnRestore = (event: Event) => {
       if (!(event as PageTransitionEvent).persisted) return;
@@ -276,9 +300,9 @@ export function useHostSession(
       cancelled = true;
       window.removeEventListener('pagehide', closeOnPageHide);
       window.removeEventListener('pageshow', resumeOnRestore);
-      stopRetrying();
+      stopTimer();
       unsubscribe?.();
-      active?.getState().close();
+      if (active !== null) afterAll(active.getState().close());
     };
   }, [transport, recovery, run, startAgain]);
 

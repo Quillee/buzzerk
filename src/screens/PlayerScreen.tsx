@@ -1,5 +1,5 @@
 import { useStore } from 'zustand';
-import { systemClock } from '../session/clock';
+import { systemClock, type Clock } from '../session/clock';
 import type { PlayerReason, PlayerStore } from '../session/playerStore';
 import { BuzzerScreen } from './BuzzerScreen';
 import { GameOverScreen } from './GameOverScreen';
@@ -12,6 +12,8 @@ import { SeatLostScreen } from './SeatLostScreen';
 type PlayerScreenProps = {
   readonly store: PlayerStore;
   readonly initialCode?: string | undefined;
+  // The clock the reconnecting countdown reads; the one the store sets its deadline by.
+  readonly now?: Clock | undefined;
 };
 
 const RECONNECT_REASONS = ['reconnecting', 'hostAway', 'noConnection', 'hostUnreachable'] as const;
@@ -30,7 +32,8 @@ function reasonIn<T extends PlayerReason>(
   return options.find((option) => option === reason) ?? null;
 }
 
-export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
+export function PlayerScreen({ store, initialCode, now: clock }: PlayerScreenProps) {
+  const now = clock ?? systemClock;
   const status = useStore(store, (state) => state.status);
   const reason = useStore(store, (state) => state.reason);
   const graceEndsAt = useStore(store, (state) => state.graceEndsAt);
@@ -57,7 +60,7 @@ export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
       const notice = {
         reason: reasonIn(reason, RECONNECT_REASONS),
         graceEndsAt,
-        now: systemClock,
+        now,
         onRetry: retry,
         onLeave: leave,
       };

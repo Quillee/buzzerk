@@ -12,6 +12,7 @@ import { DOUBLE_CLICK_SETTLE_MS } from '../screens/usePressGuard';
 import { createHostStore } from '../session/hostStore';
 import { createPlayerStore } from '../session/playerStore';
 import { createFakeNetwork } from '../transport/fakeTransport';
+import { RECOVERY_OFF } from './context';
 import { createAppRouter } from './createAppRouter';
 
 vi.mock('../domain/roomCode', async (importOriginal) => {
@@ -24,7 +25,11 @@ const WXYZ = 'WXYZ' as RoomCode;
 
 function renderApp(path: string, transport: Transport) {
   const history = createMemoryHistory({ initialEntries: [path] });
-  const router = createAppRouter({ context: { transport }, history, basepath: '/' });
+  const router = createAppRouter({
+    context: { transport, recovery: RECOVERY_OFF },
+    history,
+    basepath: '/',
+  });
   const view = render(
     <StrictMode>
       <RouterProvider router={router} />

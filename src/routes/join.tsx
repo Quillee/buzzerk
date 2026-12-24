@@ -23,5 +23,11 @@ function JoinRoute() {
   const { code } = Route.useSearch();
   const store = usePlayerSession(transport, recovery);
   if (store === null) return null;
-  return <PlayerScreen store={store} initialCode={code} />;
+  return (
+    <PlayerScreen
+      store={store}
+      initialCode={code}
+      now={recovery.kind === 'on' ? recovery.clock : undefined}
+    />
+  );
 }

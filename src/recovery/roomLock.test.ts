@@ -47,6 +47,21 @@ describe('memory room lock', () => {
     expect(await lock.acquire(code)).toEqual({ success: false, error: 'held' });
   });
 
+  it('frees the room at once by default, and only later with a deferred release', async () => {
+    const eager = createMemoryRoomLock();
+    const first = await eager.acquire(code);
+    if (first.success) void first.data.release();
+    expect(await eager.isHeld(code)).toEqual({ success: true, data: false });
+
+    const deferred = createMemoryRoomLock({ deferRelease: (done) => queueMicrotask(done) });
+    const second = await deferred.acquire(code);
+    if (!second.success) throw new Error('not acquired');
+    const released = second.data.release();
+    expect(await deferred.isHeld(code)).toEqual({ success: true, data: true });
+    await released;
+    expect(await deferred.isHeld(code)).toEqual({ success: true, data: false });
+  });
+
   it('reports unavailable when the browser has no locks', async () => {
     const lock = createMemoryRoomLock({ available: false });
     expect(await lock.acquire(code)).toEqual({ success: false, error: 'unavailable' });
@@ -87,6 +102,17 @@ describe('browser room lock over navigator.locks', () => {
     if (first.success) first.data.release();
     await Promise.resolve();
     await Promise.resolve();
+    expect(await lock.isHeld(code)).toEqual({ success: true, data: false });
+  });
+
+  it('settles the release only once the browser has freed the lock', async () => {
+    const locks = fakeNavigatorLocks();
+    const lock = createBrowserRoomLock(() => locks);
+    const first = await lock.acquire(code);
+    if (!first.success) throw new Error('not acquired');
+
+    await first.data.release();
+
     expect(await lock.isHeld(code)).toEqual({ success: true, data: false });
   });
 

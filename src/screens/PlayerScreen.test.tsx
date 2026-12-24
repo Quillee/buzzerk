@@ -188,6 +188,19 @@ describe('PlayerScreen', () => {
       expect(store.getState().close).not.toHaveBeenCalled();
     });
 
+    it('counts the wait down on the clock it is given', () => {
+      const store = createFakePlayerStore({
+        status: 'reconnecting',
+        reason: 'hostAway',
+        graceEndsAt: 100_000,
+        playerId: alice.id,
+        room: idleRoom([alice]),
+      });
+      render(<PlayerScreen store={store} now={() => 40_000} />);
+
+      expect(screen.getByText('60 seconds left')).toBeVisible();
+    });
+
     it('shows only the notice when there is no last screen', () => {
       const store = createFakePlayerStore({ status: 'reconnecting', reason: 'reconnecting' });
       render(<PlayerScreen store={store} />);

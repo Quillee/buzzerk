@@ -1,12 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { RoomCode } from '../domain/types';
-import type { HostStartPlan } from '../session/hostRecovery';
-import { HostStartScreen } from './HostStartScreen';
+import { HostStartScreen, type StartScreenPlan } from './HostStartScreen';
 
 const CODE = 'ABCD' as RoomCode;
 
-function renderStart(plan: HostStartPlan) {
+function renderStart(plan: StartScreenPlan) {
   const onResume = vi.fn();
   const onStartNew = vi.fn();
   const { container } = render(
@@ -16,6 +15,15 @@ function renderStart(plan: HostStartPlan) {
 }
 
 describe('HostStartScreen', () => {
+  it('says the saved room is gone when it vanished before it could be resumed', () => {
+    const { onStartNew } = renderStart({ kind: 'cannotResume', reason: 'missing' });
+
+    expect(screen.getByText('The saved room is gone, so it cannot be resumed.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Resume room/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new room' }));
+    expect(onStartNew).toHaveBeenCalledTimes(1);
+  });
+
   it('shows nothing for a new room', () => {
     const { container } = renderStart({ kind: 'newRoom' });
 

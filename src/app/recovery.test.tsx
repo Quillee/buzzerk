@@ -24,7 +24,7 @@ import {
 import { DOUBLE_CLICK_SETTLE_MS } from '../screens/usePressGuard';
 import { createHostStore, type HostStore } from '../session/hostStore';
 import { createFakeNetwork, type FakeNetwork } from '../transport/fakeTransport';
-import type { AppRecovery, Timers } from './context';
+import { RECOVERY_OFF, type AppRecovery, type RecoveryOn, type Timers } from './context';
 import { createAppRouter } from './createAppRouter';
 
 vi.mock('../domain/roomCode', async (importOriginal) => {
@@ -85,28 +85,23 @@ type Browser = {
   readonly timers: ManualTimers;
 };
 
-const newBrowser = (): Browser => ({
+const newBrowser = (lock: RoomLock = createMemoryRoomLock()): Browser => ({
   local: createMemoryStore(),
-  lock: createMemoryRoomLock(),
+  lock,
   random: createFakeRandom(),
   clock: createClock(),
   timers: createManualTimers(),
 });
 
-type TabOptions = { readonly secure?: boolean };
-
 // A tab shares the browser's local storage and locks, and has a session storage of its own.
-function newTab(browser: Browser, { secure = true }: TabOptions = {}): AppRecovery {
+function newTab(browser: Browser): RecoveryOn {
   const session = createMemoryStore();
-  const base = {
+  return {
+    kind: 'on',
     clock: browser.clock.read,
     crypto,
     random: browser.random,
     timers: browser.timers,
-  };
-  if (!secure) return base;
-  return {
-    ...base,
     seats: createPlayerSeats({ local: browser.local, session, clock: browser.clock.read }),
     host: {
       rooms: createHostRoomSave({ store: browser.local, clock: browser.clock.read }),
@@ -174,10 +169,10 @@ function track(transport: Transport): { readonly transport: Transport; readonly 
   return { transport: tracked, stats };
 }
 
-function renderApp(path: string, transport: Transport, recovery?: AppRecovery) {
+function renderApp(path: string, transport: Transport, recovery: AppRecovery = RECOVERY_OFF) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({
-    context: recovery === undefined ? { transport } : { transport, recovery },
+    context: { transport, recovery },
     history,
     basepath: '/',
   });
@@ -392,6 +387,28 @@ describe('a player page', () => {
     host.getState().close();
   });
 
+  it('does not retry on online or when visible again once the room is closed', async () => {
+    const network = createFakeNetwork();
+    const host = await openedRawHost(network);
+    const { transport, stats } = track(network.createTransport());
+    const app = renderApp(`/join?code=${ABCD}`, transport, newTab(newBrowser()));
+    await joinAs(app, 'Alice');
+    host.getState().closeRoom();
+    await app.view.findByRole('heading', { name: 'Room closed' });
+    await wait(50);
+    const joins = stats.joins;
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    setVisibility('hidden');
+    setVisibility('visible');
+
+    await wait(100);
+    expect(stats.joins).toBe(joins);
+    expect(app.view.getByRole('heading', { name: 'Room closed' })).toBeVisible();
+  });
+
   it('removes its page listeners when it unmounts', async () => {
     const added = vi.spyOn(window, 'addEventListener');
     const removed = vi.spyOn(window, 'removeEventListener');
@@ -440,9 +457,8 @@ describe('a player page', () => {
 
   it('only joins as new on an insecure page', async () => {
     const network = createFakeNetwork();
-    const browser = newBrowser();
     const host = await openedRawHost(network);
-    const recovery = newTab(browser, { secure: false });
+    const recovery = RECOVERY_OFF;
     const first = renderApp(`/join?code=${ABCD}`, network.createTransport(), recovery);
     await joinAs(first, 'Ann');
     first.unmount();
@@ -642,7 +658,7 @@ describe('a host page', () => {
     expect(tab.view.getByText('Alice')).toBeVisible();
   });
 
-  it('starts a new room from a new tab and deletes the old save only once it is open', async () => {
+  it('starts a new room from a new tab and keeps the offered room saved and resumable', async () => {
     const network = createFakeNetwork();
     const browser = newBrowser();
     const { host } = await hostWithAlice(network, browser);
@@ -650,16 +666,18 @@ describe('a host page', () => {
     const rooms = createHostRoomSave({ store: browser.local, clock: browser.clock.read });
     const tab = renderApp('/host', network.createTransport(), newTab(browser));
     const startNew = await tab.view.findByRole('button', { name: 'Start a new room' });
-    expect(rooms.load(ABCD).success).toBe(true);
 
     vi.mocked(generateRoomCode).mockReturnValue(WXYZ);
     await userEvent.click(startNew);
 
     expect(await readRoomCode(tab)).toBe(WXYZ);
-    await waitFor(() => {
-      expect(rooms.load(ABCD)).toEqual({ success: false, error: 'none' });
-    });
+    await wait(100);
+    expect(rooms.load(ABCD).success).toBe(true);
     expect(rooms.load(WXYZ).success).toBe(true);
+    const another = renderApp('/host', network.createTransport(), newTab(browser));
+    await userEvent.click(await another.view.findByRole('button', { name: 'Resume room ABCD' }));
+    expect(await readRoomCode(another)).toBe(ABCD);
+    expect(another.view.getByText('Alice')).toBeVisible();
   });
 
   it('says the room is open in another tab and offers only a new room', async () => {
@@ -671,6 +689,7 @@ describe('a host page', () => {
 
     expect(await tab.view.findByText('Room ABCD is open in another tab.')).toBeVisible();
     expect(tab.view.queryByRole('button', { name: /Resume room/ })).not.toBeInTheDocument();
+    expect(browser.timers.delays).toEqual([]);
     vi.mocked(generateRoomCode).mockReturnValue(WXYZ);
     await userEvent.click(tab.view.getByRole('button', { name: 'Start a new room' }));
     expect(await readRoomCode(tab)).toBe(WXYZ);
@@ -743,12 +762,204 @@ describe('a host page', () => {
     const network = createFakeNetwork();
     const { transport, stats } = track(network.createTransport());
 
-    const host = renderApp('/host', transport, newTab(newBrowser(), { secure: false }));
+    const host = renderApp('/host', transport, RECOVERY_OFF);
 
     expect(await readRoomCode(host)).toBe(ABCD);
     await waitFor(() => {
       expect(stats.openHosts).toBe(1);
     });
     expect(stats.hostTokens).toEqual([undefined]);
+  });
+});
+
+describe('a host page and the room lock', () => {
+  const slowLock = () =>
+    createMemoryRoomLock({
+      deferRelease: (done) => {
+        setTimeout(done, 30);
+      },
+    });
+
+  async function leaveSavedRoom(lock: RoomLock) {
+    const network = createFakeNetwork();
+    const browser = newBrowser(lock);
+    const hostRecovery = newTab(browser);
+    const first = renderApp('/host', network.createTransport(), hostRecovery);
+    expect(await readRoomCode(first)).toBe(ABCD);
+    first.unmount();
+    await wait(100);
+    return { network, browser, hostRecovery };
+  }
+
+  it('resumes after a refresh under StrictMode while the lock frees late', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(slowLock());
+    const { transport, stats } = track(network.createTransport());
+
+    const app = renderApp('/host', transport, hostRecovery);
+
+    expect(await readRoomCode(app)).toBe(ABCD);
+    await wait(150);
+    expect(stats.openHosts).toBe(1);
+    expect(await browser.lock.isHeld(ABCD)).toEqual(ok(true));
+    expect(browser.timers.delays).toEqual([]);
+  });
+
+  it('resumes after a page hide and a restore from the cache while the lock frees late', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(slowLock());
+    const { transport, stats } = track(network.createTransport());
+    const app = renderApp('/host', transport, hostRecovery);
+    await readRoomCode(app);
+
+    pageHide(true);
+    await app.view.findByRole('heading', { name: 'Room closed' });
+    pageShow(true);
+
+    expect(await readRoomCode(app)).toBe(ABCD);
+    await wait(150);
+    expect(stats.openHosts).toBe(1);
+    expect(browser.timers.delays).toEqual([]);
+  });
+
+  it('lets a restart wait for the lock of the room it was still hosting', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(slowLock());
+    const { transport, stats } = track(network.createTransport());
+    const app = renderApp('/host', transport, hostRecovery);
+    await readRoomCode(app);
+
+    pageShow(true);
+
+    expect(await readRoomCode(app)).toBe(ABCD);
+    await wait(150);
+    expect(stats.openHosts).toBe(1);
+    expect(browser.timers.delays).toEqual([]);
+  });
+
+  it('resumes an own room whose lock frees within the retry time', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(createMemoryRoomLock());
+    const blocker = await browser.lock.acquire(ABCD);
+    if (!blocker.success) throw new Error('could not hold the lock');
+
+    const app = renderApp('/host', network.createTransport(), hostRecovery);
+    await waitFor(() => {
+      expect(browser.timers.pending()).toBe(1);
+    });
+    expect(app.view.queryByText(/open in another tab/)).not.toBeInTheDocument();
+    await blocker.data.release();
+    browser.timers.flush();
+
+    expect(await readRoomCode(app)).toBe(ABCD);
+    expect(browser.timers.delays.reduce((total, ms) => total + ms, 0)).toBeLessThanOrEqual(1_500);
+  });
+
+  it('says the room is open in another tab when an own room stays locked after the retries', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(createMemoryRoomLock());
+    await browser.lock.acquire(ABCD);
+
+    const app = renderApp('/host', network.createTransport(), hostRecovery);
+    for (let turn = 0; turn < 20; turn += 1) {
+      if (app.view.queryByText('Room ABCD is open in another tab.') !== null) break;
+      await wait(10);
+      browser.timers.flush();
+    }
+
+    expect(await app.view.findByText('Room ABCD is open in another tab.')).toBeVisible();
+    const waited = browser.timers.delays.reduce((total, ms) => total + ms, 0);
+    expect(waited).toBeGreaterThanOrEqual(900);
+    expect(waited).toBeLessThanOrEqual(1_500);
+    expect(browser.timers.pending()).toBe(0);
+  });
+
+  it('closes a resume that finishes after the page was left and frees the lock', async () => {
+    const network = createFakeNetwork();
+    const inner = createMemoryRoomLock();
+    let open: () => void = () => undefined;
+    let gate: Promise<void> = Promise.resolve();
+    const gated: RoomLock = {
+      isHeld: inner.isHeld,
+      acquire: async (code) => {
+        await gate;
+        return inner.acquire(code);
+      },
+    };
+    const browser = newBrowser(gated);
+    const hostRecovery = newTab(browser);
+    const first = renderApp('/host', network.createTransport(), hostRecovery);
+    await readRoomCode(first);
+    first.unmount();
+    await wait(50);
+    gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { transport, stats } = track(network.createTransport());
+    const app = renderApp('/host', transport, hostRecovery);
+    await wait(50);
+
+    app.unmount();
+    open();
+    await wait(100);
+
+    expect(stats.openHosts).toBe(0);
+    expect(await inner.isHeld(ABCD)).toEqual(ok(false));
+  });
+
+  it('does not restart for a page show that was not restored from the cache', async () => {
+    const { network, hostRecovery } = await leaveSavedRoom(createMemoryRoomLock());
+    const { transport, stats } = track(network.createTransport());
+    const app = renderApp('/host', transport, hostRecovery);
+    await readRoomCode(app);
+
+    pageShow(false);
+
+    await wait(100);
+    expect(stats.hostTokens).toHaveLength(1);
+    expect(stats.openHosts).toBe(1);
+  });
+
+  it('removes its page listeners when it unmounts', async () => {
+    const { network, hostRecovery } = await leaveSavedRoom(createMemoryRoomLock());
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const app = renderApp('/host', network.createTransport(), hostRecovery);
+    await readRoomCode(app);
+
+    app.unmount();
+
+    for (const name of ['pagehide', 'pageshow']) {
+      const adds = added.mock.calls.filter(([type]) => type === name).length;
+      const removes = removed.mock.calls.filter(([type]) => type === name).length;
+      expect(adds).toBeGreaterThan(0);
+      expect(removes).toBe(adds);
+    }
+    added.mockRestore();
+    removed.mockRestore();
+  });
+
+  it('shows the cannot-resume screen when the offered save vanished before Resume', async () => {
+    const { network, browser } = await leaveSavedRoom(createMemoryRoomLock());
+    const tab = renderApp('/host', network.createTransport(), newTab(browser));
+    const resumeButton = await tab.view.findByRole('button', { name: 'Resume room ABCD' });
+    createHostRoomSave({ store: browser.local, clock: browser.clock.read }).remove(ABCD);
+
+    await userEvent.click(resumeButton);
+
+    expect(
+      await tab.view.findByText('The saved room is gone, so it cannot be resumed.'),
+    ).toBeVisible();
+    expect(tab.view.queryByLabelText(/Room code/)).not.toBeInTheDocument();
+  });
+
+  it('stops the getting-back retry when the page is left', async () => {
+    const { network, browser, hostRecovery } = await leaveSavedRoom(createMemoryRoomLock());
+    const occupant = await network.createTransport().host(ABCD);
+    expect(occupant.success).toBe(true);
+    const app = renderApp('/host', network.createTransport(), hostRecovery);
+    await app.view.findByRole('heading', { name: 'Getting your room back' });
+    await waitFor(() => {
+      expect(browser.timers.pending()).toBe(1);
+    });
+
+    app.unmount();
+
+    expect(browser.timers.pending()).toBe(0);
   });
 });

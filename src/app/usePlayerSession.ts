@@ -9,18 +9,15 @@ type Session = { readonly generation: number; readonly store: PlayerStore };
 // The store is made in the effect, never while rendering: it starts recovery as it is built, so
 // a store that render discards (StrictMode builds twice) would stay connected with nobody
 // holding it. Every effect run closes its store before the next one makes another.
-export function usePlayerSession(
-  transport: Transport,
-  recovery: AppRecovery | undefined,
-): PlayerStore | null {
+export function usePlayerSession(transport: Transport, recovery: AppRecovery): PlayerStore | null {
   const [generation, setGeneration] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
     const store = createPlayerStore({
       transport,
-      clock: recovery?.clock ?? systemClock,
-      ...(recovery?.seats === undefined ? {} : { seats: recovery.seats, crypto: recovery.crypto }),
+      clock: recovery.kind === 'on' ? recovery.clock : systemClock,
+      ...(recovery.kind === 'on' ? { seats: recovery.seats, crypto: recovery.crypto } : {}),
     });
 
     const retryWhenReconnecting = () => {

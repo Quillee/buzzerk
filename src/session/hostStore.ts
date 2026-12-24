@@ -64,7 +64,8 @@ export type HostState = {
   readonly removePlayer: (playerId: PlayerId) => void;
   readonly startNewGame: () => void;
   readonly closeRoom: () => void;
-  readonly close: () => void;
+  // Settles once the room lock is free again, so that a next host may take it.
+  readonly close: () => Promise<void>;
 };
 
 export type HostStore = StoreApi<HostState>;
@@ -192,7 +193,7 @@ export async function resumeHostRoom(
   // Read again now that no other tab can write: the save may have changed while waiting.
   const loaded = rooms.load(code);
   if (!loaded.success) {
-    acquired.data.release();
+    void acquired.data.release();
     return loaded;
   }
   return ok(buildHostStore(deps, { kind: 'resumed', data: loaded.data, lock: acquired.data }));
@@ -244,6 +245,8 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
 
   let closed = false;
   let lockHandle: LockHandle | null = null;
+  let lastRelease: Promise<void> = Promise.resolve();
+  let starting: Promise<void> = Promise.resolve();
   let brokerToken: string | undefined;
   let persisting = false;
   let ownsSave = start.kind === 'resumed';
@@ -645,19 +648,22 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
   }
 
   function closeRoom(): void {
-    shutDown((open) => {
+    void shutDown((open) => {
       open.closeAfter({ type: 'roomClosed' });
     }, true);
   }
 
-  function close(): void {
-    shutDown((open) => {
+  function close(): Promise<void> {
+    return shutDown((open) => {
       open.close();
     }, false);
   }
 
-  function shutDown(endConnections: (open: HostTransport) => void, deleteSave: boolean): void {
-    if (closed) return;
+  function shutDown(
+    endConnections: (open: HostTransport) => void,
+    deleteSave: boolean,
+  ): Promise<void> {
+    if (closed) return whenFree();
     closed = true;
     persisting = false;
     let deleted = true;
@@ -688,10 +694,16 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     if (hostTransport !== null) endConnections(hostTransport);
     hostTransport = null;
     store.setState(deleted ? { status: 'closed' } : { status: 'closed', persistence: 'failing' });
+    return whenFree();
+  }
+
+  // The start may still be taking the lock; it lets go of it as soon as it sees the store closed.
+  function whenFree(): Promise<void> {
+    return starting.then(() => lastRelease);
   }
 
   function releaseLock(): void {
-    lockHandle?.release();
+    if (lockHandle !== null) lastRelease = lockHandle.release();
     lockHandle = null;
   }
 
@@ -737,7 +749,7 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     return hosted;
   }
 
-  void begin().then((result) => {
+  starting = begin().then((result) => {
     if (closed) {
       if (result.success) result.data.close();
       return;
