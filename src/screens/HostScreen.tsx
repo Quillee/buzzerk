@@ -15,6 +15,7 @@ type HostScreenProps = {
 export function HostScreen({ store, joinUrl, onRestart }: HostScreenProps) {
   const status = useStore(store, (state) => state.status);
   const error = useStore(store, (state) => state.error);
+  const persistence = useStore(store, (state) => state.persistence);
   const code = useStore(store, (state) => state.room.code);
   const finalStandings = useStore(store, ({ room }) =>
     room.phase === 'over' ? room.standings : null,
@@ -29,6 +30,11 @@ export function HostScreen({ store, joinUrl, onRestart }: HostScreenProps) {
       <ScreenHeading page={title} className="visually-hidden">
         {title}
       </ScreenHeading>
+      {status === 'open' && persistence === 'failing' ? (
+        <p role="status" className="notice notice--error">
+          This room can&apos;t be saved on this device. Don&apos;t refresh this page.
+        </p>
+      ) : null}
       {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} /> : null}
       {status === 'opening' ? <p className="status-text">Opening room…</p> : null}
       {status === 'failed' ? (

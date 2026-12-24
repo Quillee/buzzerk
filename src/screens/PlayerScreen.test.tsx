@@ -116,4 +116,19 @@ describe('PlayerScreen', () => {
     expect(other).toHaveFocus();
     other.remove();
   });
+
+  it('shows the reconnecting screen with the reason', () => {
+    const store = createFakePlayerStore({ status: 'reconnecting', reason: 'hostAway' });
+    render(<PlayerScreen store={store} />);
+
+    expect(screen.getByRole('heading', { name: 'Host is away' })).toBeInTheDocument();
+  });
+
+  it('shows the seat lost screen with the reason', () => {
+    const store = createFakePlayerStore({ status: 'seatLost', reason: 'replaced' });
+    render(<PlayerScreen store={store} />);
+
+    expect(screen.getByRole('heading', { name: 'Playing in another tab' })).toBeInTheDocument();
+    expect(screen.queryByText('Host disconnected')).not.toBeInTheDocument();
+  });
 });

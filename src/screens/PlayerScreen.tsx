@@ -1,18 +1,42 @@
 import { useStore } from 'zustand';
-import type { PlayerStore } from '../session/playerStore';
+import { systemClock } from '../session/clock';
+import type { PlayerReason, PlayerStore } from '../session/playerStore';
 import { BuzzerScreen } from './BuzzerScreen';
 import { GameOverScreen } from './GameOverScreen';
 import { HostGoneScreen } from './HostGoneScreen';
 import { JoinScreen } from './JoinScreen';
+import { ReconnectingScreen } from './ReconnectingScreen';
+import { RoomClosedScreen } from './RoomClosedScreen';
+import { SeatLostScreen } from './SeatLostScreen';
 
 type PlayerScreenProps = {
   readonly store: PlayerStore;
   readonly initialCode?: string | undefined;
 };
 
+const RECONNECT_REASONS = ['reconnecting', 'hostAway', 'noConnection', 'hostUnreachable'] as const;
+const CLOSED_REASONS = [
+  'hostClosed',
+  'roomNotFound',
+  'brokerUnreachable',
+  'hostUnreachable',
+] as const;
+const SEAT_LOST_REASONS = ['seatGone', 'replaced', 'proofFailed', 'insecurePage'] as const;
+
+function reasonIn<T extends PlayerReason>(
+  reason: PlayerReason | null,
+  options: readonly T[],
+): T | null {
+  return options.find((option) => option === reason) ?? null;
+}
+
 export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
   const status = useStore(store, (state) => state.status);
+  const reason = useStore(store, (state) => state.reason);
+  const graceEndsAt = useStore(store, (state) => state.graceEndsAt);
   const close = useStore(store, (state) => state.close);
+  const leave = useStore(store, (state) => state.leave);
+  const retry = useStore(store, (state) => state.retry);
   const room = useStore(store, (state) => state.room);
   const playerId = useStore(store, (state) => state.playerId);
   const finalStandings = room?.phase === 'over' ? room.standings : null;
@@ -28,15 +52,26 @@ export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
         <GameOverScreen standings={finalStandings} playerId={playerId} />
       );
     case 'hostGone':
-    case 'reconnecting':
-    case 'seatLost':
       return <HostGoneScreen finalStandings={finalStandings} playerId={playerId} onLeave={close} />;
+    case 'reconnecting':
+      return (
+        <ReconnectingScreen
+          reason={reasonIn(reason, RECONNECT_REASONS)}
+          graceEndsAt={graceEndsAt}
+          now={systemClock}
+          onRetry={retry}
+          onLeave={leave}
+        />
+      );
+    case 'seatLost':
+      return <SeatLostScreen reason={reasonIn(reason, SEAT_LOST_REASONS)} onLeave={leave} />;
     case 'roomClosed':
       return (
-        <HostGoneScreen
-          heading="Room closed"
+        <RoomClosedScreen
+          reason={reasonIn(reason, CLOSED_REASONS)}
           finalStandings={finalStandings}
           playerId={playerId}
+          onRetry={retry}
           onLeave={close}
         />
       );

@@ -103,3 +103,7 @@ export function createFakeHostStore(data: Partial<HostData> = {}) {
     close: vi.fn(),
   }));
 }
+
+export function awayPlayer(id: string, name: string, score = 0): Player {
+  return { ...player(id, name, score), presence: 'away' };
+}

@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { toStandings } from '../domain/ranking';
-import { MAX_PLAYERS, type Barred, type RoomState } from '../domain/types';
+import { MAX_PLAYERS, type Barred, type PlayerId, type RoomState } from '../domain/types';
 import type { HostStore } from '../session/hostStore';
 import { HostControls } from './HostControls';
 import { HostStatus } from './HostStatus';
@@ -47,16 +47,23 @@ export function HostGame({ store, joinUrl }: HostGameProps) {
       </div>
       <div className="game-layout__standings">
         <p className="status-text">{`${room.players.length} of ${MAX_PLAYERS} players`}</p>
-        <Scores room={room} />
+        <Scores room={room} onRemove={actions.removePlayer} />
       </div>
     </div>
   );
 }
 
-function Scores({ room }: { readonly room: RoomState }) {
+type ScoresProps = {
+  readonly room: RoomState;
+  readonly onRemove: (playerId: PlayerId) => void;
+};
+
+function Scores({ room, onRemove }: ScoresProps) {
   const standings = room.phase === 'over' ? room.standings : null;
   const entries = useMemo(() => standings ?? toStandings(room.players), [standings, room.players]);
-  if (room.phase === 'idle' && !room.started) return <PlayerList players={room.players} />;
+  if (room.phase === 'idle' && !room.started) {
+    return <PlayerList players={room.players} onRemove={onRemove} />;
+  }
   if (entries.length === 0) return <p className="status-text">No players</p>;
   return (
     <Standings

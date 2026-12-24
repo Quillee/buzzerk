@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { PlayerList } from './PlayerList';
-import { player } from './fakeStores';
+import { awayPlayer, player } from './fakeStores';
 
 describe('PlayerList', () => {
   it('lists the players in order under a Players label', () => {
@@ -31,5 +31,34 @@ describe('PlayerList', () => {
 
     expect(screen.getByText('<img src=x>')).toBeInTheDocument();
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('marks away players with the word away and dims them', () => {
+    render(<PlayerList players={[player('a', 'Alice'), awayPlayer('b', 'Bob')]} />);
+
+    const bob = screen.getByText('Bob').closest('li');
+    expect(bob).toHaveTextContent('Bobaway');
+    expect(bob).toHaveClass('player-list__item--away');
+    expect(screen.getByText('Alice').closest('li')).not.toHaveClass('player-list__item--away');
+  });
+
+  it('offers Remove for away players only when a remove action is given', () => {
+    const onRemove = vi.fn();
+    render(
+      <PlayerList players={[player('a', 'Alice'), awayPlayer('b', 'Bob')]} onRemove={onRemove} />,
+    );
+
+    const removes = screen.getAllByRole('button', { name: /Remove/ });
+    expect(removes).toHaveLength(1);
+    expect(removes[0]).toHaveAccessibleName('Remove Bob');
+    fireEvent.click(removes[0] as HTMLElement);
+
+    expect(onRemove).toHaveBeenCalledWith('b');
+  });
+
+  it('shows no Remove button without a remove action', () => {
+    render(<PlayerList players={[awayPlayer('b', 'Bob')]} />);
+
+    expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
   });
 });

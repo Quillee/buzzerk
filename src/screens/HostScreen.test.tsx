@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostScreen } from './HostScreen';
 import {
   armedRoom,
+  awayPlayer,
   createFakeHostStore,
   idleRoom,
   lockedRoom,
@@ -270,5 +271,31 @@ describe('HostScreen', () => {
     fireEvent.click(button);
 
     expect(store.getState().endQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns that the room cannot be saved on this device', () => {
+    renderHost({ status: 'open', room: idleRoom([alice]), persistence: 'failing' });
+
+    expect(
+      screen.getByText("This room can't be saved on this device. Don't refresh this page."),
+    ).toHaveAttribute('role', 'status');
+  });
+
+  it('shows no save warning while the room is saved', () => {
+    renderHost({ status: 'open', room: idleRoom([alice]), persistence: 'saved' });
+
+    expect(screen.queryByText(/can't be saved on this device/)).not.toBeInTheDocument();
+  });
+
+  it('removes an away player from the lobby list', async () => {
+    const user = userEvent.setup();
+    const { store } = renderHost({
+      status: 'open',
+      room: idleRoom([alice, awayPlayer('b', 'Bob')]),
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Remove Bob' }));
+
+    expect(store.getState().removePlayer).toHaveBeenCalledWith('b');
   });
 });
