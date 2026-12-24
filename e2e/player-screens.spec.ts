@@ -2,14 +2,15 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { HostMessage } from '../src/domain/protocol';
-import type {
-  Barred,
-  Judgment,
-  Player,
-  PlayerId,
-  RoomBase,
-  RoomCode,
-  RoomState,
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type Barred,
+  type Judgment,
+  type Player,
+  type PlayerId,
+  type RoomBase,
+  type RoomCode,
+  type RoomState,
 } from '../src/domain/types';
 
 const SHOTS_DIR = process.env.SHOTS_DIR;
@@ -34,6 +35,7 @@ const PLAYERS: readonly Player[] = [
 
 const BASE: RoomBase = {
   code: 'WXYZ' as RoomCode,
+  settings: DEFAULT_ROOM_SETTINGS,
   players: PLAYERS,
   started: true,
   opening: 1,

@@ -621,7 +621,12 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
   }
 
   function judge(opening: number, verdict: Judgment['verdict']): void {
-    dispatchIfOpen({ type: 'judged', opening, verdict, at: clock() });
+    const at = clock();
+    dispatchIfOpen(
+      verdict === 'correct'
+        ? { type: 'judged', opening, verdict, multiplier: 1, at }
+        : { type: 'judged', opening, verdict, at },
+    );
   }
 
   function undoJudgment(opening: number): void {

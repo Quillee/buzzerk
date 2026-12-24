@@ -14,9 +14,10 @@ const BOB = 'bob' as PlayerId;
 const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 function base(opening: number, barred: readonly Barred[] = []): RoomBase {
-  const { code, lastJudgment } = createRoom(CODE);
+  const { code, settings, lastJudgment } = createRoom(CODE);
   return {
     code,
+    settings,
     started: true,
     lastJudgment,
     players: [

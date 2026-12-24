@@ -15,8 +15,10 @@ const WRONG_TOKENS = [
 ];
 
 const ada = { id: 'p1', name: 'Ada', score: 2, presence: 'connected' };
+const lockOutSettings = { rebuzzRule: 'lockOutAndReopen' };
 const base = {
   code: 'ABCD',
+  settings: lockOutSettings,
   players: [ada],
   started: true,
   opening: 3,
@@ -63,6 +65,75 @@ const overState = {
     { playerId: 'gone', name: 'Bo', score: 0 },
   ],
 };
+
+describe('room settings', () => {
+  it.each(['lockOutAndReopen', 'wrongEndsQuestion'])('keeps the %s rule in every phase', (rule) => {
+    const settings = { rebuzzRule: rule };
+    for (const state of [
+      { ...idleState, settings },
+      { ...armedState, settings },
+      { ...lockedState, settings },
+      { ...overState, settings },
+    ]) {
+      expect(parseRoomState(JSON.parse(JSON.stringify(state)))).toStrictEqual({
+        success: true,
+        data: state,
+      });
+    }
+  });
+
+  it('carries the rule in a snapshot', () => {
+    const state = { ...lockedState, settings: { rebuzzRule: 'wrongEndsQuestion' } };
+    expect(parseHostMessage({ type: 'snapshot', state })).toStrictEqual({
+      success: true,
+      data: { type: 'snapshot', state },
+    });
+  });
+
+  it('rebuilds the settings from the known field only', () => {
+    const raw = { ...lockedState, settings: { rebuzzRule: 'wrongEndsQuestion', extra: 1 } };
+    expect(parseRoomState(raw)).toStrictEqual({
+      success: true,
+      data: { ...lockedState, settings: { rebuzzRule: 'wrongEndsQuestion' } },
+    });
+  });
+
+  it.each([
+    ['missing settings', undefined],
+    ['null settings', null],
+    ['a string for settings', 'lockOutAndReopen'],
+    ['a list for settings', ['lockOutAndReopen']],
+    ['empty settings', {}],
+    ['an unknown rule', { rebuzzRule: 'nobodyLocked' }],
+    ['a rule in the wrong case', { rebuzzRule: 'lockoutandreopen' }],
+    ['a numeric rule', { rebuzzRule: 1 }],
+    ['a null rule', { rebuzzRule: null }],
+    ['an inherited rule name', { rebuzzRule: 'constructor' }],
+  ])('refuses %s', (_name, settings) => {
+    expect(parseRoomState({ ...lockedState, settings })).toEqual(invalid);
+    expect(parseHostMessage({ type: 'snapshot', state: { ...idleState, settings } })).toEqual(
+      invalid,
+    );
+  });
+
+  it('refuses a snapshot that has no settings key at all', () => {
+    const legacy: Record<string, unknown> = { ...lockedState };
+    delete legacy.settings;
+    expect(parseRoomState(legacy)).toEqual(invalid);
+    expect(parseHostMessage({ type: 'snapshot', state: legacy })).toEqual(invalid);
+  });
+
+  it('accepts a score at the maximum and refuses one above it', () => {
+    expect(parseRoomState({ ...lockedState, players: [{ ...ada, score: 9999 }] }).success).toBe(
+      true,
+    );
+    expect(parseRoomState({ ...lockedState, players: [{ ...ada, score: 10000 }] })).toEqual(
+      invalid,
+    );
+    const standing = { playerId: 'p1', name: 'Ada', score: 10000 };
+    expect(parseRoomState({ ...overState, standings: [standing] })).toEqual(invalid);
+  });
+});
 
 describe('parsePlayerMessage', () => {
   it('parses each valid variant', () => {

@@ -6,6 +6,19 @@ export const MAX_PLAYERS = 12;
 export const MAX_NAME_LENGTH = 20;
 export const BUZZ_WINDOW_MS = 150;
 export const POINTS_PER_CORRECT = 1;
+export const MAX_SCORE = 9999;
+export const MULTIPLIERS = [1, 2, 3] as const;
+
+export type Multiplier = (typeof MULTIPLIERS)[number];
+
+export const REBUZZ_RULES = ['lockOutAndReopen', 'wrongEndsQuestion'] as const;
+
+export type RebuzzRule = (typeof REBUZZ_RULES)[number];
+export type RoomSettings = { readonly rebuzzRule: RebuzzRule };
+
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = Object.freeze({
+  rebuzzRule: 'lockOutAndReopen',
+});
 
 export type Presence = 'connected' | 'away';
 export type Player = {
@@ -32,6 +45,7 @@ export type BuzzCandidate = { readonly playerId: PlayerId; readonly correctedAt:
 
 export type RoomBase = {
   readonly code: RoomCode;
+  readonly settings: RoomSettings;
   readonly players: readonly Player[];
   readonly started: boolean;
   readonly opening: number;
@@ -66,9 +80,18 @@ export type RoomEvent =
   | {
       readonly type: 'judged';
       readonly opening: number;
-      readonly verdict: Judgment['verdict'];
+      readonly verdict: 'correct';
+      readonly multiplier: Multiplier;
       readonly at: number;
     }
+  | {
+      readonly type: 'judged';
+      readonly opening: number;
+      readonly verdict: 'incorrect';
+      readonly multiplier?: undefined;
+      readonly at: number;
+    }
+  | { readonly type: 'scoreEdited'; readonly playerId: PlayerId; readonly score: number }
   | { readonly type: 'judgmentUndone'; readonly opening: number }
   | { readonly type: 'questionEnded' }
   | { readonly type: 'gameEnded' }

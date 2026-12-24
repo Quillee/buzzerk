@@ -13,7 +13,13 @@ import {
   status,
 } from './game';
 import { DOUBLE_CLICK_SETTLE_MS } from '../src/screens/usePressGuard';
-import type { PlayerId, RoomBase, RoomCode, RoomState } from '../src/domain/types';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type PlayerId,
+  type RoomBase,
+  type RoomCode,
+  type RoomState,
+} from '../src/domain/types';
 
 const SHOTS_DIR = process.env.SHOTS_DIR;
 const CLOCK_JUMP_MS = 10_000;
@@ -408,7 +414,13 @@ test.describe('host layout with names of every width', () => {
     '\ufdfd'.repeat(6),
     'Ada',
   ];
-  const BASE = { code: 'WXYZ' as RoomCode, started: true, opening: 1, barred: [] };
+  const BASE = {
+    code: 'WXYZ' as RoomCode,
+    settings: DEFAULT_ROOM_SETTINGS,
+    started: true,
+    opening: 1,
+    barred: [],
+  };
 
   const roomsFor = (name: string): readonly (readonly [string, RoomState])[] => {
     const players = Array.from({ length: ROSTER_SIZE }, (_, index) => ({

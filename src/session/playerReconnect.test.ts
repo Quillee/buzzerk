@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostMessage, PlayerMessage } from '../domain/protocol';
 import { err, ok, type Result } from '../domain/result';
 import type { PlayerTransport, Transport } from '../domain/transport';
-import type { PlayerId, RoomCode, RoomState } from '../domain/types';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type PlayerId,
+  type RoomCode,
+  type RoomState,
+} from '../domain/types';
 import { createFakeCrypto, createFakeRandom, createMemoryStore } from '../recovery/fakePorts';
 import type { MemoryStore } from '../recovery/fakePorts';
 import type { ProofCrypto } from '../recovery/ports';
@@ -1264,6 +1269,7 @@ describe('player reconnect', () => {
     const TOKEN = 'T'.repeat(43);
     const armedRoom: RoomState = {
       code: CODE,
+      settings: DEFAULT_ROOM_SETTINGS,
       players: [{ id: 'p1' as PlayerId, name: 'Ann', score: 0, presence: 'connected' }],
       started: true,
       opening: 1,

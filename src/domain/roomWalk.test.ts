@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { parseRoomState } from './protocol';
 import { createRoom, reduceRoom } from './reducer';
-import type { PlayerId, RoomCode, RoomEvent, RoomState } from './types';
+import {
+  MAX_SCORE,
+  POINTS_PER_CORRECT,
+  REBUZZ_RULES,
+  type PlayerId,
+  type RoomCode,
+  type RoomEvent,
+  type RoomState,
+} from './types';
 
 const WALKS = 80;
 const STEPS = 150;
@@ -9,7 +17,9 @@ const SCORING_EVENTS: ReadonlySet<RoomEvent['type']> = new Set<RoomEvent['type']
   'judged',
   'judgmentUndone',
   'newGameStarted',
+  'scoreEdited',
 ]);
+const EDIT_SCORES = [0, 1, 5, 9997, 9998, MAX_SCORE, MAX_SCORE + 1, -1, 2.5] as const;
 const IDS = ['a', 'b', 'c', 'd', 'e'].map((id) => id as PlayerId);
 
 type Random = (below: number) => number;
@@ -49,8 +59,14 @@ function randomEvent(random: Random, state: RoomState, now: number): RoomEvent {
     { type: 'buzzWindowClosed' },
     { type: 'judged', opening, verdict: 'incorrect', at: now },
     { type: 'judged', opening, verdict: 'incorrect', at: now },
-    { type: 'judged', opening, verdict: 'correct', at: now },
-    { type: 'judged', opening, verdict: 'correct', at: now },
+    { type: 'judged', opening, verdict: 'correct', multiplier: 1, at: now },
+    { type: 'judged', opening, verdict: 'correct', multiplier: 2, at: now },
+    { type: 'judged', opening, verdict: 'correct', multiplier: 3, at: now },
+    { type: 'judged', opening, verdict: 'correct', multiplier: 3, at: now },
+    { type: 'judged', opening, verdict: 'correct', multiplier: 4 as 3, at: now },
+    { type: 'judged', opening, verdict: 'incorrect', multiplier: 2 as never, at: now },
+    { type: 'scoreEdited', playerId, score: pick(random, [random(12), ...EDIT_SCORES]) },
+    { type: 'scoreEdited', playerId, score: pick(random, [random(12), ...EDIT_SCORES]) },
     { type: 'judgmentUndone', opening },
     { type: 'questionEnded' },
     { type: 'gameEnded' },
@@ -75,6 +91,35 @@ function check(holds: boolean, problem: string): void {
   if (!holds) throw new Error(problem);
 }
 
+function expectEditStep(
+  before: RoomState,
+  event: Extract<RoomEvent, { type: 'scoreEdited' }>,
+  after: RoomState,
+): void {
+  check(after.phase === before.phase && after.opening === before.opening, 'an edit moved phase');
+  check(
+    JSON.stringify(after.barred) === JSON.stringify(before.barred),
+    'an edit changed the lockouts',
+  );
+  if (after.phase === 'armed' && before.phase === 'armed') {
+    check(after.candidates === before.candidates, 'an edit changed the candidates');
+  }
+  if (after.phase === 'locked' && before.phase === 'locked') {
+    check(after.winnerId === before.winnerId, 'an edit changed the winner');
+  }
+  for (const player of after.players) {
+    const earlier = before.players.find((other) => other.id === player.id);
+    const expected = player.id === event.playerId ? event.score : earlier?.score;
+    check(player.score === expected, 'an edit changed the wrong score');
+  }
+  const judged = before.lastJudgment;
+  const discarded = judged?.playerId === event.playerId && judged.verdict === 'correct';
+  check(
+    discarded ? after.lastJudgment === null : after.lastJudgment === before.lastJudgment,
+    'an edit treated undo wrongly',
+  );
+}
+
 function expectSoundStep(before: RoomState, event: RoomEvent, after: RoomState): void {
   if (after === before) return;
   check(JSON.stringify(after) !== JSON.stringify(before), `${event.type} copied the same state`);
@@ -92,6 +137,18 @@ function expectSoundStep(before: RoomState, event: RoomEvent, after: RoomState):
     check(!candidateIds.some((id) => barredIds.includes(id)), 'a barred player is a candidate');
   }
 
+  check(after.settings === before.settings, `${event.type} changed the settings`);
+  check(
+    after.players.every((player) => player.score <= MAX_SCORE && Number.isInteger(player.score)),
+    'a score left the allowed range',
+  );
+  if (after.settings.rebuzzRule === 'wrongEndsQuestion') {
+    check(after.phase !== 'armed' || after.lastJudgment === null, 'the second rule re-opened');
+  }
+
+  if (event.type === 'scoreEdited') {
+    expectEditStep(before, event, after);
+  }
   if (!SCORING_EVENTS.has(event.type)) {
     for (const player of after.players) {
       const earlier = before.players.find((other) => other.id === player.id);
@@ -99,6 +156,19 @@ function expectSoundStep(before: RoomState, event: RoomEvent, after: RoomState):
     }
   }
   if (event.type === 'judged') {
+    const winnerBefore = before.phase === 'locked' ? before.winnerId : null;
+    const given = after.lastJudgment;
+    check(winnerBefore !== null && given !== null, 'a judgment left no record');
+    check(given?.playerId === winnerBefore, 'a judgment was recorded for the wrong player');
+    check(
+      event.verdict === 'incorrect' ||
+        given?.points === (event.multiplier ?? 1) * POINTS_PER_CORRECT,
+      'a correct judgment gave the wrong points',
+    );
+    check(
+      event.verdict === 'correct' || (given?.points === 0 && event.multiplier === undefined),
+      'an incorrect judgment gave points or took a multiplier',
+    );
     const undone = reduceRoom(after, { type: 'judgmentUndone', opening: after.opening });
     expect(undone).toStrictEqual({ ...before, opening: after.opening });
   }
@@ -121,7 +191,8 @@ describe('random walks through the room', () => {
 
     for (let seed = 1; seed <= WALKS; seed += 1) {
       const random = seededRandom(seed);
-      let state = deepFreeze(createRoom('ABCD' as RoomCode));
+      const rule = REBUZZ_RULES[seed % REBUZZ_RULES.length] ?? 'lockOutAndReopen';
+      let state = deepFreeze(createRoom('ABCD' as RoomCode, { rebuzzRule: rule }));
       for (let step = 1; step <= STEPS; step += 1) {
         const event = deepFreeze(randomEvent(random, state, step * 2));
         const next = deepFreeze(reduceRoom(state, event));
@@ -132,7 +203,8 @@ describe('random walks through the room', () => {
       }
     }
 
-    expect(highestScore).toBeGreaterThan(1);
+    expect(highestScore).toBeGreaterThan(3);
+    expect(highestScore).toBeLessThanOrEqual(MAX_SCORE);
     expect([...seen]).toEqual(
       expect.arrayContaining([
         'playerJoined: idle to idle',
@@ -163,6 +235,11 @@ describe('random walks through the room', () => {
         'gameEnded: idle to over',
         'gameEnded ignored in idle',
         'newGameStarted: over to idle',
+        'scoreEdited: idle to idle',
+        'scoreEdited: armed to armed',
+        'scoreEdited: locked to locked',
+        'scoreEdited ignored in idle',
+        'scoreEdited ignored in over',
       ]),
     );
   });

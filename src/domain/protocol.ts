@@ -4,6 +4,8 @@ import { isToken } from './tokens';
 import {
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
+  MAX_SCORE,
+  REBUZZ_RULES,
   type Barred,
   type BuzzCandidate,
   type JoinError,
@@ -12,6 +14,7 @@ import {
   type PlayerId,
   type RoomBase,
   type RoomCode,
+  type RoomSettings,
   type Presence,
   type RoomState,
   type Standing,
@@ -59,6 +62,7 @@ const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
+const isScore = (value: unknown): value is number => isCount(value) && value <= MAX_SCORE;
 const isJoinError = (value: unknown): value is JoinError =>
   JOIN_ERRORS.some((reason) => reason === value);
 const isRejoinError = (value: unknown): value is RejoinError =>
@@ -89,7 +93,7 @@ function parsePlayer(raw: unknown): Parsed<Player> {
   if (!isRecord(raw) || !isString(raw.id) || !isString(raw.name)) return invalid;
   if (raw.id.length === 0 || raw.id.length > MAX_PLAYER_ID_LENGTH) return invalid;
   if (raw.name.length === 0 || raw.name.length > MAX_NAME_LENGTH) return invalid;
-  if (!isCount(raw.score) || !isPresence(raw.presence)) return invalid;
+  if (!isScore(raw.score) || !isPresence(raw.presence)) return invalid;
   return ok({
     id: raw.id as PlayerId,
     name: raw.name,
@@ -116,7 +120,7 @@ function parseLastJudgment(raw: unknown): Parsed<Judgment | null> {
 
 function parseStanding(raw: unknown): Parsed<Standing> {
   if (!isRecord(raw) || !isString(raw.playerId) || !isString(raw.name)) return invalid;
-  if (!isCount(raw.score)) return invalid;
+  if (!isScore(raw.score)) return invalid;
   return ok({ playerId: raw.playerId as PlayerId, name: raw.name, score: raw.score });
 }
 
@@ -132,10 +136,18 @@ function parseRoomCodeField(raw: unknown): Parsed<RoomCode> {
   return ok(parsed.data);
 }
 
+function parseSettings(raw: unknown): Parsed<RoomSettings> {
+  if (!isRecord(raw)) return invalid;
+  const rule = REBUZZ_RULES.find((known) => known === raw.rebuzzRule);
+  return rule === undefined ? invalid : ok({ rebuzzRule: rule });
+}
+
 function parseRoomBase(raw: Readonly<Record<string, unknown>>): Parsed<RoomBase> {
   if (typeof raw.started !== 'boolean' || !isCount(raw.opening)) return invalid;
   const code = parseRoomCodeField(raw.code);
   if (!code.success) return code;
+  const settings = parseSettings(raw.settings);
+  if (!settings.success) return settings;
   const players = parseList(raw.players, parsePlayer);
   if (!players.success) return players;
   const barred = parseList(raw.barred, parseBarred);
@@ -150,6 +162,7 @@ function parseRoomBase(raw: Readonly<Record<string, unknown>>): Parsed<RoomBase>
 
   return ok({
     code: code.data,
+    settings: settings.data,
     players: players.data,
     started: raw.started,
     opening: raw.opening,

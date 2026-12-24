@@ -1,9 +1,14 @@
 import { err, ok, type Result } from '../domain/result';
-import type { PlayerId, RoomState } from '../domain/types';
+import { MULTIPLIERS, POINTS_PER_CORRECT, type PlayerId, type RoomState } from '../domain/types';
 
 export type RoomCheckError = 'invalidRoom';
 
 const invalid = err<RoomCheckError>('invalidRoom');
+
+function isPointsFor(verdict: 'correct' | 'incorrect', points: number): boolean {
+  if (verdict === 'incorrect') return points === 0;
+  return MULTIPLIERS.some((multiplier) => multiplier * POINTS_PER_CORRECT === points);
+}
 
 // The parser accepts shapes the rules cannot produce; a saved room must also obey the rules.
 export function checkRestorableRoom(room: RoomState): Result<void, RoomCheckError> {
@@ -14,7 +19,7 @@ export function checkRestorableRoom(room: RoomState): Result<void, RoomCheckErro
   if (judgment !== null) {
     const score = scoreOf.get(judgment.playerId);
     if (score === undefined || judgment.points > score) return invalid;
-    if (judgment.verdict === 'incorrect' && judgment.points !== 0) return invalid;
+    if (!isPointsFor(judgment.verdict, judgment.points)) return invalid;
   }
 
   switch (room.phase) {

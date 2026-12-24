@@ -1,6 +1,13 @@
 import { vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
-import type { Player, PlayerId, RoomBase, RoomCode, RoomState } from '../domain/types';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type Player,
+  type PlayerId,
+  type RoomBase,
+  type RoomCode,
+  type RoomState,
+} from '../domain/types';
 import type { HostState } from '../session/hostStore';
 import type { PlayerState } from '../session/playerStore';
 
@@ -13,6 +20,7 @@ export function player(id: string, name: string, score = 0): Player {
 function roomBase(players: readonly Player[]): RoomBase {
   return {
     code: ROOM_CODE,
+    settings: DEFAULT_ROOM_SETTINGS,
     players,
     started: true,
     opening: 1,

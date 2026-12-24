@@ -1,23 +1,31 @@
 import { err, ok, type Result } from './result';
 import {
+  DEFAULT_ROOM_SETTINGS,
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
+  MAX_SCORE,
+  MULTIPLIERS,
   POINTS_PER_CORRECT,
   type BuzzCandidate,
   type JoinError,
-  type Judgment,
+  type Multiplier,
   type Player,
   type PlayerId,
   type Presence,
   type RoomBase,
   type RoomCode,
   type RoomEvent,
+  type RoomSettings,
   type RoomState,
 } from './types';
 
-export function createRoom(code: RoomCode): RoomState {
+export function createRoom(
+  code: RoomCode,
+  settings: RoomSettings = DEFAULT_ROOM_SETTINGS,
+): RoomState {
   return {
     code,
+    settings,
     players: [],
     started: false,
     opening: 0,
@@ -47,7 +55,9 @@ export function reduceRoom(state: RoomState, event: RoomEvent): RoomState {
     case 'buzzWindowClosed':
       return closeBuzzWindow(state);
     case 'judged':
-      return judge(state, event.opening, event.verdict, event.at);
+      return judge(state, event);
+    case 'scoreEdited':
+      return editScore(state, event.playerId, event.score);
     case 'judgmentUndone':
       return undoJudgment(state, event.opening);
     case 'questionEnded':
@@ -92,8 +102,8 @@ function hasPlayer(state: RoomState, playerId: PlayerId): boolean {
 }
 
 function roomBase(state: RoomState): RoomBase {
-  const { code, players, started, opening, barred, lastJudgment } = state;
-  return { code, players, started, opening, barred, lastJudgment };
+  const { code, settings, players, started, opening, barred, lastJudgment } = state;
+  return { code, settings, players, started, opening, barred, lastJudgment };
 }
 
 function joinPlayer(state: RoomState, { id, name }: Pick<Player, 'id' | 'name'>): RoomState {
@@ -238,34 +248,36 @@ function isEarlier(candidate: BuzzCandidate, other: BuzzCandidate): boolean {
   return candidate.playerId < other.playerId;
 }
 
-function judge(
-  state: RoomState,
-  opening: number,
-  verdict: Judgment['verdict'],
-  at: number,
-): RoomState {
-  if (state.phase !== 'locked') return state;
-  if (opening !== state.opening) return state;
+const isMultiplier = (value: unknown): value is Multiplier =>
+  MULTIPLIERS.some((multiplier) => multiplier === value);
 
-  switch (verdict) {
+function judge(state: RoomState, event: Extract<RoomEvent, { type: 'judged' }>): RoomState {
+  if (state.phase !== 'locked') return state;
+  if (event.opening !== state.opening) return state;
+
+  switch (event.verdict) {
     case 'correct':
-      return acceptAnswer(state, state.winnerId);
+      return isMultiplier(event.multiplier)
+        ? acceptAnswer(state, state.winnerId, event.multiplier * POINTS_PER_CORRECT)
+        : state;
     case 'incorrect':
-      return refuseAnswer(state, state.winnerId, at);
+      return event.multiplier === undefined ? refuseAnswer(state, state.winnerId, event.at) : state;
     default: {
-      const unreachable: never = verdict;
+      const unreachable: never = event;
       return unreachable;
     }
   }
 }
 
-function acceptAnswer(state: RoomState, winnerId: PlayerId): RoomState {
+function acceptAnswer(state: RoomState, winnerId: PlayerId, points: number): RoomState {
+  const winner = state.players.find((player) => player.id === winnerId);
+  if (winner === undefined || winner.score + points > MAX_SCORE) return state;
   return {
     ...roomBase(state),
     players: state.players.map((player) =>
-      player.id === winnerId ? { ...player, score: player.score + POINTS_PER_CORRECT } : player,
+      player.id === winnerId ? { ...player, score: player.score + points } : player,
     ),
-    lastJudgment: { playerId: winnerId, verdict: 'correct', points: POINTS_PER_CORRECT },
+    lastJudgment: { playerId: winnerId, verdict: 'correct', points },
     phase: 'idle',
     interrupted: false,
   };
@@ -277,9 +289,35 @@ function refuseAnswer(state: RoomState, winnerId: PlayerId, at: number): RoomSta
     barred: [...state.barred, { playerId: winnerId, reason: 'incorrect' }],
     lastJudgment: { playerId: winnerId, verdict: 'incorrect', points: 0 },
   };
-  return anyoneMayBuzz(base)
-    ? openBuzzer(base, at)
-    : { ...base, phase: 'idle', interrupted: false };
+  switch (state.settings.rebuzzRule) {
+    case 'lockOutAndReopen':
+      return anyoneMayBuzz(base)
+        ? openBuzzer(base, at)
+        : { ...base, phase: 'idle', interrupted: false };
+    case 'wrongEndsQuestion':
+      return { ...base, phase: 'idle', interrupted: false };
+    default: {
+      const unreachable: never = state.settings.rebuzzRule;
+      return unreachable;
+    }
+  }
+}
+
+function editScore(state: RoomState, playerId: PlayerId, score: number): RoomState {
+  if (state.phase === 'over') return state;
+  if (!Number.isSafeInteger(score) || score < 0 || score > MAX_SCORE) return state;
+  const target = state.players.find((player) => player.id === playerId);
+  if (target === undefined || target.score === score) return state;
+  const judged = state.lastJudgment;
+  // Its points no longer describe the score, so a later undo could set a wrong value.
+  const discardsUndo = judged?.playerId === playerId && judged.verdict === 'correct';
+  return {
+    ...state,
+    players: state.players.map((player) =>
+      player.id === playerId ? { ...player, score } : player,
+    ),
+    lastJudgment: discardsUndo ? null : judged,
+  };
 }
 
 function undoJudgment(state: RoomState, opening: number): RoomState {

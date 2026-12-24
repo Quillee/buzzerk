@@ -30,18 +30,18 @@ describe('checkRestorableRoom', () => {
       play(joined),
       play([...joined, { type: 'armed', at: 10 }]),
       play(buzzed),
-      play([...buzzed, { type: 'judged', opening: 1, verdict: 'correct', at: 30 }]),
+      play([...buzzed, { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 }]),
       play([...buzzed, { type: 'judged', opening: 1, verdict: 'incorrect', at: 30 }]),
       play([
         ...buzzed,
-        { type: 'judged', opening: 1, verdict: 'correct', at: 30 },
+        { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
         { type: 'judgmentUndone', opening: 1 },
       ]),
       play([...buzzed, { type: 'roomRestored' }]),
       play([...joined, { type: 'armed', at: 10 }, { type: 'roomRestored' }]),
       play([
         ...buzzed,
-        { type: 'judged', opening: 1, verdict: 'correct', at: 30 },
+        { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
         { type: 'gameEnded' },
       ]),
     ];
@@ -55,10 +55,45 @@ describe('checkRestorableRoom', () => {
   });
 
   it('refuses a verdict worth more than the score', () => {
-    const room = play([...buzzed, { type: 'judged', opening: 1, verdict: 'correct', at: 30 }]);
+    const room = play([
+      ...buzzed,
+      { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
+    ]);
     const judgment = room.lastJudgment;
     if (judgment === null) throw new Error('expected a judgment');
     expect(isValid({ ...room, lastJudgment: { ...judgment, points: 5 } })).toBe(false);
+  });
+
+  it.each([1, 2, 3])('accepts a correct judgment worth %i points', (points) => {
+    const room = play([
+      ...buzzed,
+      { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
+    ]);
+    const withScore = {
+      ...room,
+      players: room.players.map((player) => (player.id === ann ? { ...player, score: 3 } : player)),
+      lastJudgment: { playerId: ann, verdict: 'correct' as const, points },
+    };
+    expect(isValid(withScore)).toBe(true);
+  });
+
+  it.each([0, 4, 5, 1.5, -1])('refuses a correct judgment worth %s points', (points) => {
+    const room = play([
+      ...buzzed,
+      { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
+    ]);
+    const withScore = {
+      ...room,
+      players: room.players.map((player) => (player.id === ann ? { ...player, score: 9 } : player)),
+      lastJudgment: { playerId: ann, verdict: 'correct' as const, points },
+    };
+    expect(isValid(withScore)).toBe(false);
+  });
+
+  it('accepts a room under either rule', () => {
+    for (const rebuzzRule of ['lockOutAndReopen', 'wrongEndsQuestion'] as const) {
+      expect(isValid({ ...play(buzzed), settings: { rebuzzRule } })).toBe(true);
+    }
   });
 
   it('refuses a wrong verdict that scored points', () => {
@@ -96,7 +131,7 @@ describe('checkRestorableRoom', () => {
   it('refuses final standings that disagree with the players', () => {
     const room = play([
       ...buzzed,
-      { type: 'judged', opening: 1, verdict: 'correct', at: 30 },
+      { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 30 },
       { type: 'gameEnded' },
     ]);
     if (room.phase !== 'over') throw new Error('expected over');

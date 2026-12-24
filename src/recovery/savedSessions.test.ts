@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { err, ok } from '../domain/result';
-import type { PlayerId, RoomCode, RoomState } from '../domain/types';
+import type { Judgment, PlayerId, RoomCode, RoomState } from '../domain/types';
 import { createBrowserStore } from './browserPorts';
 import { createMemoryStore, type MemoryStore } from './fakePorts';
 import {
@@ -24,6 +24,7 @@ const secret = (fill: string): string => fill.repeat(43);
 
 const room: RoomState = {
   code,
+  settings: { rebuzzRule: 'lockOutAndReopen' },
   phase: 'locked',
   winnerId: adaId,
   started: true,
@@ -279,6 +280,77 @@ describe('host room save', () => {
       expect(host.load('AAAA' as RoomCode)).toEqual(err('expired'));
       expect(host.load('AAAA' as RoomCode)).toEqual(err('none'));
       expect(host.load('BBBB' as RoomCode).success).toBe(true);
+    });
+
+    const idleAfter = (lastJudgment: Judgment): RoomState => ({
+      code,
+      settings: room.settings,
+      started: true,
+      opening: 4,
+      barred: [],
+      players: room.players,
+      lastJudgment,
+      phase: 'idle',
+      interrupted: false,
+    });
+
+    it('keeps the second rule through a save and a load', () => {
+      const { host } = setup();
+      const data = {
+        ...hostInput,
+        state: { ...room, settings: { rebuzzRule: 'wrongEndsQuestion' as const } },
+      };
+      host.save(data);
+      expect(host.load(code)).toEqual(ok({ ...data, savedAt: NOW }));
+    });
+
+    it('keeps a correct judgment worth three points', () => {
+      const { host } = setup();
+      const state = idleAfter({ playerId: adaId, verdict: 'correct', points: 3 });
+      host.save({ ...hostInput, state });
+      expect(host.load(code)).toEqual(ok({ ...hostInput, state, savedAt: NOW }));
+    });
+
+    it('drops a room whose correct judgment is worth four points', () => {
+      const { host } = setup();
+      const state = idleAfter({ playerId: adaId, verdict: 'correct', points: 4 });
+      host.save({ ...hostInput, state });
+      expect(host.load(code)).toEqual(err('invalidRoom'));
+    });
+
+    describe('a room saved before settings existed', () => {
+      const legacyState: Record<string, unknown> = { ...room };
+      delete legacyState.settings;
+
+      it('loads with the default rule filled in', () => {
+        const { host, store } = setup();
+        store.raw.set(HOST_ROOM_KEY, rawHost({ state: legacyState }));
+        expect(host.load(code)).toEqual(ok({ ...hostInput, savedAt: NOW }));
+      });
+
+      it('is listed rather than dropped', () => {
+        const { host, store } = setup();
+        store.raw.set(HOST_ROOM_KEY, rawHost({ state: legacyState }));
+        expect(host.list()).toEqual(ok({ rooms: [{ ...hostInput, savedAt: NOW }], problems: [] }));
+      });
+
+      it('still applies every other check', () => {
+        const { host, store } = setup();
+        store.raw.set(HOST_ROOM_KEY, rawHost({ state: { ...legacyState, phase: 'bogus' } }));
+        expect(host.load(code)).toEqual(err('corrupt'));
+      });
+    });
+
+    it.each([
+      ['null settings', null],
+      ['an unknown rule', { rebuzzRule: 'nobodyLocked' }],
+      ['an empty object', {}],
+      ['a string', 'lockOutAndReopen'],
+      ['an undefined-like rule', { rebuzzRule: null }],
+    ])('drops a room with present but invalid settings: %s', (_name, settings) => {
+      const { host, store } = setup();
+      store.raw.set(HOST_ROOM_KEY, rawHost({ state: { ...room, settings } }));
+      expect(host.list()).toEqual(ok({ rooms: [], problems: ['corrupt'] }));
     });
 
     it('a room the rules cannot produce is dropped and the others kept', () => {

@@ -2,7 +2,13 @@ import { parseRoomState } from '../domain/protocol';
 import { err, ok, type Result } from '../domain/result';
 import { parseRoomCode } from '../domain/roomCode';
 import { isToken } from '../domain/tokens';
-import { MAX_NAME_LENGTH, type PlayerId, type RoomCode, type RoomState } from '../domain/types';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  MAX_NAME_LENGTH,
+  type PlayerId,
+  type RoomCode,
+  type RoomState,
+} from '../domain/types';
 import type { Clock } from '../session/clock';
 import type { KeyValueStore, StorageError } from './ports';
 import { checkRestorableRoom } from './restorableRoom';
@@ -80,6 +86,12 @@ function entryCode(raw: unknown): string | null {
   return typeof code === 'string' ? code : null;
 }
 
+// A room saved before settings existed loads with the default rule; invalid settings stay invalid.
+function withDefaultSettings(rawState: unknown): unknown {
+  if (!isRecord(rawState) || Object.hasOwn(rawState, 'settings')) return rawState;
+  return { ...rawState, settings: DEFAULT_ROOM_SETTINGS };
+}
+
 function parseHostEntry(raw: unknown, now: number): RoomEntry {
   const code = entryCode(raw);
   if (!isRecord(raw)) return { kind: 'dropped', code, reason: 'corrupt' };
@@ -92,7 +104,7 @@ function parseHostEntry(raw: unknown, now: number): RoomEntry {
     return code === null ? dropped('corrupt') : { kind: 'skewed', code, raw };
   }
 
-  const state = parseRoomState(raw.state);
+  const state = parseRoomState(withDefaultSettings(raw.state));
   if (!state.success || !isRecord(raw.seatSecrets) || !isToken(raw.brokerToken)) {
     return dropped('corrupt');
   }

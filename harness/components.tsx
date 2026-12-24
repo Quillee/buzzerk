@@ -5,7 +5,7 @@ import '../src/styles/index.css';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createStore } from 'zustand/vanilla';
-import type { RoomCode, RoomState } from '../src/domain/types';
+import { DEFAULT_ROOM_SETTINGS, type RoomCode, type RoomState } from '../src/domain/types';
 import { HostScreen } from '../src/screens/HostScreen';
 import type { HostState } from '../src/session/hostStore';
 
@@ -131,6 +131,7 @@ const hostStore = createStore<HostState>()(() => ({
   persistence: 'off',
   room: {
     code: 'WXYZ' as RoomCode,
+    settings: DEFAULT_ROOM_SETTINGS,
     players: [],
     started: false,
     opening: 0,

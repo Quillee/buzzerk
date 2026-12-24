@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { checkJoin, createRoom, reduceRoom } from './reducer';
 import {
+  DEFAULT_ROOM_SETTINGS,
+  MAX_SCORE,
   POINTS_PER_CORRECT,
+  type Multiplier,
+  type RoomSettings,
   type Barred,
   type BuzzCandidate,
   type Judgment,
@@ -47,6 +51,7 @@ type Extras = Partial<Pick<RoomBase, 'started' | 'opening' | 'barred' | 'lastJud
 
 const base = (players: readonly Player[], extras: Extras): RoomBase => ({
   code: CODE,
+  settings: DEFAULT_ROOM_SETTINGS,
   players,
   started: true,
   opening: 1,
@@ -96,11 +101,19 @@ const buzzed = (id: string, correctedAt: number, opening = 1): RoomEvent => ({
   opening,
 });
 const windowClosed: RoomEvent = { type: 'buzzWindowClosed' };
-const judge = (verdict: Judgment['verdict'], opening = 1, at = 2000): RoomEvent => ({
-  type: 'judged',
-  opening,
-  verdict,
-  at,
+const judge = (
+  verdict: Judgment['verdict'],
+  opening = 1,
+  at = 2000,
+  multiplier: Multiplier = 1,
+): RoomEvent =>
+  verdict === 'correct'
+    ? { type: 'judged', opening, verdict, multiplier, at }
+    : { type: 'judged', opening, verdict, at };
+const editScore = (id: string, score: number): RoomEvent => ({
+  type: 'scoreEdited',
+  playerId: pid(id),
+  score,
 });
 const undo = (opening = 1): RoomEvent => ({ type: 'judgmentUndone', opening });
 const questionEnded: RoomEvent = { type: 'questionEnded' };
@@ -125,6 +138,7 @@ describe('createRoom', () => {
       phase: 'idle',
       interrupted: false,
       code: CODE,
+      settings: { rebuzzRule: 'lockOutAndReopen' },
       players: [],
       started: false,
       opening: 0,
@@ -132,6 +146,41 @@ describe('createRoom', () => {
       lastJudgment: null,
     });
   });
+
+  it('takes the room settings it is given', () => {
+    expect(createRoom(CODE, { rebuzzRule: 'wrongEndsQuestion' }).settings).toEqual({
+      rebuzzRule: 'wrongEndsQuestion',
+    });
+  });
+
+  it.each(['lockOutAndReopen', 'wrongEndsQuestion'] as const)(
+    'keeps the %s settings through a whole game',
+    (rebuzzRule) => {
+      const settings = { rebuzzRule };
+      const events: readonly RoomEvent[] = [
+        joined('a'),
+        joined('b'),
+        wentAway('b'),
+        removed('b'),
+        armAt(1000),
+        buzzed('a', 1010),
+        windowClosed,
+        judge('correct'),
+        undo(),
+        judge('incorrect'),
+        armAt(3000),
+        questionEnded,
+        gameEnded,
+        newGameStarted,
+        { type: 'roomRestored' },
+      ];
+      let state = createRoom(CODE, settings);
+      for (const event of events) {
+        state = reduceRoom(state, event);
+        expect(state.settings).toEqual(settings);
+      }
+    },
+  );
 });
 
 describe('playerJoined', () => {
@@ -1215,5 +1264,364 @@ describe('interrupted question', () => {
   it('is false after a game ends and a new one starts', () => {
     const ended = reduceRoom(interruptedIdle([a], { started: true }), { type: 'gameEnded' });
     expect(reduceRoom(ended, { type: 'newGameStarted' })).toMatchObject({ interrupted: false });
+  });
+});
+
+const wrongEnds: RoomSettings = { rebuzzRule: 'wrongEndsQuestion' };
+const under = (state: RoomState, settings: RoomSettings): RoomState => ({ ...state, settings });
+const unvalidated = (event: RoomEvent, fields: Readonly<Record<string, unknown>>): RoomEvent =>
+  ({ ...event, ...fields }) as unknown as RoomEvent;
+
+describe('judged with a multiplier', () => {
+  it.each([1, 2, 3] as const)('gives %ix the points for a correct answer', (multiplier) => {
+    const state = locked([player('a', 'Ada', 2), player('b', 'b', 5)], 'a');
+    const points = multiplier * POINTS_PER_CORRECT;
+    expect(reduceRoom(state, judge('correct', 1, 2000, multiplier))).toEqual(
+      idle([player('a', 'Ada', 2 + points), player('b', 'b', 5)], {
+        lastJudgment: { playerId: pid('a'), verdict: 'correct', points },
+      }),
+    );
+  });
+
+  it.each([0, 4, -1, 1.5, 2.5, NaN, Infinity, '2', null, undefined, true, [2]])(
+    'ignores %s as a multiplier on a correct answer',
+    (multiplier) => {
+      const state = locked([a, b], 'a');
+      expect(reduceRoom(state, unvalidated(judge('correct'), { multiplier }))).toBe(state);
+    },
+  );
+
+  it.each([1, 2, 3, 0, 4, '2', null])('ignores a multiplier of %s on an incorrect answer', (m) => {
+    const state = locked([a, b], 'a');
+    expect(reduceRoom(state, unvalidated(judge('incorrect'), { multiplier: m }))).toBe(state);
+  });
+
+  it('never takes points away on an incorrect answer', () => {
+    const state = locked([player('a', 'Ada', 6), b], 'a');
+    const next = reduceRoom(state, judge('incorrect'));
+    expect(next.players.find((p) => p.id === pid('a'))?.score).toBe(6);
+  });
+
+  it.each([2, 3] as const)('undoes a %ix judgment back to the exact earlier score', (m) => {
+    const before = locked([player('a', 'Ada', 5), b], 'a', { barred: [barred('b')] });
+    const judged = reduceRoom(before, judge('correct', 1, 2000, m));
+    expect(reduceRoom(judged, undo())).toEqual(before);
+  });
+
+  it('lets the host judge again after undoing a tripled judgment', () => {
+    const before = locked([player('a', 'Ada', 5), b], 'a');
+    const redone = play(before, judge('correct', 1, 2000, 3), undo(), judge('correct', 1, 2100, 2));
+    expect(redone).toEqual(
+      idle([player('a', 'Ada', 7), b], {
+        lastJudgment: { playerId: pid('a'), verdict: 'correct', points: 2 * POINTS_PER_CORRECT },
+      }),
+    );
+  });
+
+  it('applies the multiplier of the judgment, not of an earlier one', () => {
+    const state = locked([a, b], 'a');
+    const first = play(state, judge('correct', 1, 2000, 3), undo());
+    expect(reduceRoom(first, judge('correct'))).toMatchObject({
+      lastJudgment: { points: POINTS_PER_CORRECT },
+    });
+  });
+
+  it('ignores a correct answer that would pass the maximum score', () => {
+    const state = locked([player('a', 'Ada', MAX_SCORE - 2), b], 'a');
+    expect(reduceRoom(state, judge('correct', 1, 2000, 3))).toBe(state);
+  });
+
+  it('accepts a correct answer that reaches the maximum score exactly', () => {
+    const state = locked([player('a', 'Ada', MAX_SCORE - 3), b], 'a');
+    const next = reduceRoom(state, judge('correct', 1, 2000, 3));
+    expect(next.players[0]?.score).toBe(MAX_SCORE);
+  });
+
+  it('keeps the maximum at 9999', () => {
+    expect(MAX_SCORE).toBe(9999);
+  });
+});
+
+describe('scoreEdited', () => {
+  const players = [player('a', 'Ada', 2), player('b', 'b', 5)];
+  const edited = [player('a', 'Ada', 7), player('b', 'b', 5)];
+
+  it('sets the score in the lobby and between questions', () => {
+    expect(reduceRoom(lobby(players), editScore('a', 7))).toEqual(lobby(edited));
+    expect(reduceRoom(idle(players), editScore('a', 7))).toEqual(idle(edited));
+  });
+
+  it('keeps an interrupted question interrupted', () => {
+    const state: RoomState = {
+      ...base(players, { barred: [barred('b')] }),
+      phase: 'idle',
+      interrupted: true,
+    };
+    expect(reduceRoom(state, editScore('a', 7))).toEqual({ ...state, players: edited });
+  });
+
+  it('changes only the score while armed', () => {
+    const state = armed(players, 1000, [candidate('b', 1010)], { barred: [barred('a')] });
+    expect(reduceRoom(state, editScore('a', 7))).toEqual({ ...state, players: edited });
+  });
+
+  it('changes only the score while locked', () => {
+    const state = locked(players, 'b', { barred: [barred('a')] });
+    expect(reduceRoom(state, editScore('a', 7))).toEqual({ ...state, players: edited });
+  });
+
+  it('lets a buzz arriving after the edit still count', () => {
+    const state = armed(players, 1000, []);
+    const next = play(state, editScore('a', 7), buzzed('b', 1010), windowClosed);
+    expect(next).toMatchObject({ phase: 'locked', winnerId: pid('b'), players: edited });
+  });
+
+  it('lets the edited winner be judged on top of the edited score', () => {
+    const state = locked(players, 'a');
+    expect(
+      reduceRoom(play(state, editScore('a', 10), judge('correct', 1, 2000, 2)), undo()),
+    ).toEqual(locked([player('a', 'Ada', 10), players[1] as Player], 'a'));
+    expect(play(state, editScore('a', 10), judge('correct', 1, 2000, 2)).players[0]?.score).toBe(
+      12,
+    );
+  });
+
+  it.each([0, MAX_SCORE])('accepts %i', (score) => {
+    expect(reduceRoom(idle(players), editScore('a', score)).players[0]?.score).toBe(score);
+  });
+
+  it.each([-1, 1.5, 0.1, MAX_SCORE + 1, 1e9, NaN, Infinity, -Infinity, '7', null, undefined])(
+    'ignores %s as a score',
+    (score) => {
+      const state = idle(players);
+      expect(reduceRoom(state, unvalidated(editScore('a', 1), { score }))).toBe(state);
+    },
+  );
+
+  it('ignores an unknown player', () => {
+    const state = idle(players);
+    expect(reduceRoom(state, editScore('zzz', 7))).toBe(state);
+  });
+
+  it('ignores an edit that sets the same score', () => {
+    const state = idle(players, { lastJudgment: judgment('a', 'correct') });
+    expect(reduceRoom(state, editScore('a', 2))).toBe(state);
+  });
+
+  it('ignores an edit when the room is over', () => {
+    const state = over(players, [standing('a', 'Ada', 2), standing('b', 'b', 5)]);
+    expect(reduceRoom(state, editScore('a', 7))).toBe(state);
+  });
+
+  it('does not change the standings of a finished game', () => {
+    const finished = play(idle(players, { started: true }), gameEnded);
+    expect(reduceRoom(finished, editScore('a', 7))).toBe(finished);
+  });
+
+  describe('and the last judgment', () => {
+    const correct = (id: string, points = POINTS_PER_CORRECT): Judgment => ({
+      playerId: pid(id),
+      verdict: 'correct',
+      points,
+    });
+
+    it('discards undo when the judged player of a correct answer is edited', () => {
+      const state = idle([player('a', 'Ada', 3), b], {
+        lastJudgment: correct('a', 3),
+        barred: [barred('b')],
+      });
+      const next = reduceRoom(state, editScore('a', 10));
+      expect(next).toEqual(
+        idle([player('a', 'Ada', 10), b], { lastJudgment: null, barred: [barred('b')] }),
+      );
+      expect(reduceRoom(next, undo())).toBe(next);
+    });
+
+    it('keeps undo when another player is edited', () => {
+      const state = idle([player('a', 'Ada', 3), b], { lastJudgment: correct('a', 3) });
+      const next = reduceRoom(state, editScore('b', 10));
+      expect(next).toMatchObject({ lastJudgment: correct('a', 3) });
+      expect(reduceRoom(next, undo())).toEqual(
+        locked([player('a', 'Ada', 0), player('b', 'b', 10)], 'a'),
+      );
+    });
+
+    it('keeps undo when the judged player of an incorrect answer is edited', () => {
+      const state = idle([a, b], {
+        lastJudgment: judgment('a', 'incorrect'),
+        barred: [barred('a')],
+      });
+      const next = reduceRoom(state, editScore('a', 4));
+      expect(next).toMatchObject({ lastJudgment: judgment('a', 'incorrect') });
+      expect(reduceRoom(next, undo())).toEqual(locked([player('a', 'Ada', 4), b], 'a'));
+    });
+
+    it('never lets a later undo set a wrong value', () => {
+      const state = locked([player('a', 'Ada', 5), b], 'a');
+      const next = play(state, judge('correct', 1, 2000, 3), editScore('a', 1), undo());
+      expect(next.players[0]?.score).toBe(1);
+    });
+
+    it('keeps the late-joiner bar rules consistent after undo is discarded', () => {
+      const state = idle([player('a', 'Ada', 3), b], { lastJudgment: correct('a', 3) });
+      const next = play(state, editScore('a', 9), joined('late'));
+      expect(next.barred).toEqual([]);
+    });
+  });
+});
+
+describe('the second re-buzz rule', () => {
+  const lockedUnder = (settings: RoomSettings) =>
+    under(locked([a, b, c], 'a', { opening: 3 }), settings);
+
+  it('ends the question on a wrong answer without raising the opening', () => {
+    expect(reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3))).toEqual(
+      under(
+        idle([a, b, c], {
+          opening: 3,
+          barred: [barred('a')],
+          lastJudgment: judgment('a', 'incorrect'),
+        }),
+        wrongEnds,
+      ),
+    );
+  });
+
+  it('opens the buzzer again under the first rule, as before', () => {
+    expect(reduceRoom(lockedUnder(DEFAULT_ROOM_SETTINGS), judge('incorrect', 3, 2500))).toEqual(
+      armed([a, b, c], 2500, [], {
+        opening: 4,
+        barred: [barred('a')],
+        lastJudgment: judgment('a', 'incorrect'),
+      }),
+    );
+  });
+
+  it('is not interrupted afterwards', () => {
+    expect(reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3))).toMatchObject({
+      phase: 'idle',
+      interrupted: false,
+    });
+  });
+
+  it('lets nobody buzz until the host arms again', () => {
+    const ended = reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3));
+    for (const who of ['a', 'b', 'c']) expect(reduceRoom(ended, buzzed(who, 3000, 3))).toBe(ended);
+    expect(reduceRoom(ended, windowClosed)).toBe(ended);
+  });
+
+  it('keeps undo available and restores the winner', () => {
+    const before = lockedUnder(wrongEnds);
+    expect(play(before, judge('incorrect', 3), undo(3))).toEqual(before);
+  });
+
+  it('can be judged again after undo, under the same rule', () => {
+    const before = lockedUnder(wrongEnds);
+    const again = play(before, judge('incorrect', 3), undo(3), judge('correct', 3, 2100, 2));
+    expect(again).toMatchObject({
+      phase: 'idle',
+      players: [{ id: pid('a'), score: 2 * POINTS_PER_CORRECT }, b, c],
+      settings: wrongEnds,
+    });
+  });
+
+  it('opens the next question with a clean slate and the next opening number', () => {
+    const ended = reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3));
+    expect(reduceRoom(ended, armAt(4000))).toEqual(
+      under(armed([a, b, c], 4000, [], { opening: 4 }), wrongEnds),
+    );
+  });
+
+  it('bars a late joiner while undo is possible, as under the first rule', () => {
+    const ended = reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3));
+    const next = reduceRoom(ended, joined('late'));
+    expect(next.barred).toEqual([barred('a'), barred('late', 'joinedLate')]);
+    expect(reduceRoom(next, armAt(5000)).barred).toEqual([]);
+  });
+
+  it('gives a player who leaves and joins again no second try', () => {
+    const ended = reduceRoom(lockedUnder(wrongEnds), judge('incorrect', 3));
+    const back = play(ended, ...gone('b'), joined('b2'));
+    expect(back.barred).toContainEqual(barred('b2', 'joinedLate'));
+    expect(reduceRoom(back, buzzed('b2', 3000, 3))).toBe(back);
+  });
+
+  it('ends the question when the only player gets it wrong, under either rule', () => {
+    for (const settings of [DEFAULT_ROOM_SETTINGS, wrongEnds]) {
+      const state = under(locked([a], 'a', { opening: 3 }), settings);
+      expect(reduceRoom(state, judge('incorrect', 3))).toMatchObject({
+        phase: 'idle',
+        opening: 3,
+      });
+    }
+  });
+
+  it('leaves a correct answer alone under either rule', () => {
+    const first = reduceRoom(lockedUnder(DEFAULT_ROOM_SETTINGS), judge('correct', 3));
+    const second = reduceRoom(lockedUnder(wrongEnds), judge('correct', 3));
+    expect({ ...second, settings: DEFAULT_ROOM_SETTINGS }).toEqual(first);
+  });
+
+  it('keeps the bar and the verdict until the next question opens', () => {
+    const ended = play(lockedUnder(wrongEnds), judge('incorrect', 3));
+    expect(reduceRoom(ended, questionEnded)).toBe(ended);
+  });
+
+  it('keeps the rule when the game ends and a new game starts', () => {
+    const ended = play(lockedUnder(wrongEnds), judge('incorrect', 3), gameEnded, newGameStarted);
+    expect(ended).toMatchObject({ phase: 'idle', settings: wrongEnds, barred: [] });
+  });
+});
+
+describe('a room restored mid-question under each rule', () => {
+  it.each([DEFAULT_ROOM_SETTINGS, wrongEnds])(
+    'resumes idle and interrupted, and arming keeps the lockouts, under %o',
+    (settings) => {
+      const open = under(
+        armed([a, b, c], 2000, [], {
+          opening: 2,
+          barred: [barred('a'), barred('c', 'joinedLate')],
+          lastJudgment: judgment('a', 'incorrect'),
+        }),
+        settings,
+      );
+      const resumed = reduceRoom(open, restored);
+      expect(resumed).toMatchObject({
+        phase: 'idle',
+        interrupted: true,
+        settings,
+        barred: [barred('a'), barred('c', 'joinedLate')],
+        lastJudgment: judgment('a', 'incorrect'),
+      });
+      const back = reduceRoom(play(resumed, cameBack('b'), cameBack('c')), armAt(9000));
+      expect(back).toMatchObject({
+        phase: 'armed',
+        opening: 3,
+        barred: [barred('a'), barred('c', 'joinedLate')],
+        settings,
+      });
+    },
+  );
+
+  it('keeps an ended question undoable after a restore under the second rule', () => {
+    const ended = play(
+      under(locked([a, b], 'a', { opening: 2 }), wrongEnds),
+      judge('incorrect', 2),
+    );
+    const resumed = reduceRoom(ended, restored);
+    expect(resumed).toMatchObject({ phase: 'idle', lastJudgment: judgment('a', 'incorrect') });
+    expect(reduceRoom(play(resumed, cameBack('a')), undo(2))).toMatchObject({
+      phase: 'locked',
+      winnerId: pid('a'),
+    });
+  });
+
+  it('allows a score edit in an interrupted question without ending the interruption', () => {
+    const open = under(armed([a, b], 2000, [], { opening: 2 }), wrongEnds);
+    const resumed = reduceRoom(open, restored);
+    expect(reduceRoom(resumed, editScore('a', 4))).toMatchObject({
+      phase: 'idle',
+      interrupted: true,
+    });
   });
 });

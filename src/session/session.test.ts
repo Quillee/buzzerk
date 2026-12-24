@@ -10,6 +10,7 @@ import {
 import { createRoom, reduceRoom } from '../domain/reducer';
 import {
   BUZZ_WINDOW_MS,
+  DEFAULT_ROOM_SETTINGS,
   type PeerId,
   type PlayerId,
   type RoomBase,
@@ -1930,7 +1931,7 @@ describe('session stores', () => {
       }
       const forged = [
         { type: 'armed', at: 0 },
-        { type: 'judged', opening: 1, verdict: 'correct', at: 0 },
+        { type: 'judged', opening: 1, verdict: 'correct', multiplier: 1, at: 0 },
         { type: 'judge', opening: 1, verdict: 'incorrect' },
         { type: 'judgmentUndone', opening: 1 },
         { type: 'undoJudgment', opening: 1 },
@@ -2245,6 +2246,7 @@ describe('session stores', () => {
 
       expect(host.getState().room).toEqual({
         code: CODE,
+        settings: DEFAULT_ROOM_SETTINGS,
         players: [
           { id: 'a', name: 'Ann', score: 0, presence: 'away' },
           { id: 'b', name: 'Bob', score: 0, presence: 'connected' },
@@ -2299,6 +2301,7 @@ describe('session stores', () => {
     ];
     const base: RoomBase = {
       code: CODE,
+      settings: DEFAULT_ROOM_SETTINGS,
       players,
       started: true,
       opening: 1,
