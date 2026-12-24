@@ -21,6 +21,7 @@ function renderClosed(reason: Parameters<typeof RoomClosedScreen>[0]['reason']) 
 describe('RoomClosedScreen', () => {
   it.each([
     ['hostClosed', 'Room closed', 'The host closed the room.'],
+    ['hostDidNotReturn', 'Room closed', 'The host did not come back.'],
     ['roomNotFound', 'Room not found', 'Check the code, or join another room.'],
     [
       'brokerUnreachable',
@@ -40,6 +41,12 @@ describe('RoomClosedScreen', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Room closed' })).toBeInTheDocument();
     expect(screen.getByText('The room has closed.')).toBeInTheDocument();
+  });
+
+  it('offers Try again when the host did not return', () => {
+    renderClosed('hostDidNotReturn');
+
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('calls onRetry from Try again', () => {

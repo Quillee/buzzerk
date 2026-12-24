@@ -38,6 +38,8 @@ function roomClosedCopy(reason: ClosedReason | null): { heading: string; message
         heading: 'Room closed',
         message: reason === null ? 'The room has closed.' : 'The host closed the room.',
       };
+    case 'hostDidNotReturn':
+      return { heading: 'Room closed', message: 'The host did not come back.' };
     case 'roomNotFound':
       return { heading: 'Room not found', message: 'Check the code, or join another room.' };
     case 'brokerUnreachable':

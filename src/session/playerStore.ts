@@ -28,8 +28,9 @@ export type PlayerStatus =
 
 // Still trying, within the grace period.
 export type ReconnectReason = 'reconnecting' | 'hostAway' | 'noConnection' | 'hostUnreachable';
-// Status roomClosed: the host said so, or the grace period ended after this last failure.
-export type ClosedReason = 'hostClosed' | 'roomNotFound' | 'brokerUnreachable' | 'hostUnreachable';
+// Status roomClosed: the host said so, or the grace period ended without the host returning.
+export type ClosedReason =
+  'hostClosed' | 'hostDidNotReturn' | 'roomNotFound' | 'brokerUnreachable' | 'hostUnreachable';
 // Status seatLost: a final answer. The saved seat stays; only leaving or a new join drops it.
 export type SeatLostReason = 'seatGone' | 'replaced' | 'proofFailed' | 'insecurePage';
 export type PlayerReason = ReconnectReason | ClosedReason | SeatLostReason;
@@ -83,23 +84,6 @@ const toSeat = (saved: SavedSeat): Seat => ({
   name: saved.name,
   secret: saved.seatSecret,
 });
-
-const closedReasonOf = (reason: ReconnectReason | null): ClosedReason => {
-  switch (reason) {
-    case 'hostAway':
-      return 'roomNotFound';
-    case 'noConnection':
-      return 'brokerUnreachable';
-    case 'reconnecting':
-    case 'hostUnreachable':
-    case null:
-      return 'hostUnreachable';
-    default: {
-      const unreachable: never = reason;
-      return unreachable;
-    }
-  }
-};
 
 const reasonOfFailure = (error: TransportError): ReconnectReason => {
   switch (error) {
@@ -158,7 +142,6 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
   let joining: { readonly code: RoomCode; readonly name: string } | null = null;
   let failedCount = 0;
   let proofRefused = false;
-  let lastFailure: ReconnectReason | null = null;
   let lastHeardAt = 0;
   let lastCheckAt = 0;
   let unsubscribes: Unsubscribe[] = [];
@@ -370,7 +353,6 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     seat = target;
     failedCount = 0;
     proofRefused = false;
-    lastFailure = null;
     const graceEndsAt = clock() + RECONNECT_GRACE_MS;
     graceTimer = setTimeout(endGrace, RECONNECT_GRACE_MS);
     store.setState({
@@ -420,7 +402,6 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
   function failAttempt(reason: ReconnectReason): void {
     detach()?.close();
     runningAttempt = null;
-    lastFailure = reason;
     store.setState({ reason });
     failedCount += 1;
     const base = Math.min(RETRY_MAX_DELAY_MS, RETRY_FIRST_DELAY_MS * 2 ** (failedCount - 1));
@@ -442,7 +423,7 @@ export function createPlayerStore(deps: PlayerStoreDeps): PlayerStore {
     clearRecoveryTimers();
     store.setState({
       status: 'roomClosed',
-      reason: closedReasonOf(lastFailure),
+      reason: 'hostDidNotReturn',
       graceEndsAt: null,
       pressedOpening: null,
     });

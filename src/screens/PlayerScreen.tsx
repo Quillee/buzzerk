@@ -19,6 +19,7 @@ type PlayerScreenProps = {
 const RECONNECT_REASONS = ['reconnecting', 'hostAway', 'noConnection', 'hostUnreachable'] as const;
 const CLOSED_REASONS = [
   'hostClosed',
+  'hostDidNotReturn',
   'roomNotFound',
   'brokerUnreachable',
   'hostUnreachable',

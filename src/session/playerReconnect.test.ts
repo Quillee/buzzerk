@@ -449,7 +449,7 @@ describe('player reconnect', () => {
 
       expect(ann.store.getState()).toMatchObject({
         status: 'roomClosed',
-        reason: 'roomNotFound',
+        reason: 'hostDidNotReturn',
         graceEndsAt: null,
       });
       expect(Date.now() - startedAt).toBeLessThanOrEqual(RECONNECT_GRACE_MS);
@@ -458,6 +458,35 @@ describe('player reconnect', () => {
       expect(ann.stats.joins).toBe(joins);
       expect(ann.stats.open).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('reports the host did not return when the broker could not be reached, and retry recovers', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const ann = await seat(network, newBrowser(), 'Ann');
+      network.dropLink('ann');
+      network.goOffline();
+      await settle(RECONNECT_GRACE_MS + HEARTBEAT_LIMIT_MS + 5_000);
+      expect(ann.store.getState()).toMatchObject({
+        status: 'roomClosed',
+        reason: 'hostDidNotReturn',
+      });
+
+      network.goOnline();
+      network.restoreLink('ann');
+      ann.store.getState().retry();
+      await settle(3_000);
+
+      expect(ann.store.getState()).toMatchObject({ status: 'connected', reason: null });
+    });
+
+    it('still reports room not found for a first join to a code nobody hosts', async () => {
+      const network = createFakeNetwork();
+      const stranger = openTab(network, newBrowser(), { peerId: 'new-tab' });
+
+      await stranger.store.getState().join(CODE, 'Ann');
+
+      expect(stranger.store.getState()).toMatchObject({ status: 'failed', error: 'roomNotFound' });
     });
 
     it('lets a manual try again return to the seat when the host is back after the wait', async () => {
@@ -471,7 +500,7 @@ describe('player reconnect', () => {
       await settle(RECONNECT_GRACE_MS + HEARTBEAT_LIMIT_MS + 5_000);
       expect(ann.store.getState()).toMatchObject({
         status: 'roomClosed',
-        reason: 'hostUnreachable',
+        reason: 'hostDidNotReturn',
       });
 
       network.restoreLink('host');
@@ -943,7 +972,7 @@ describe('player reconnect', () => {
 
       expect(tab.store.getState()).toMatchObject({
         status: 'roomClosed',
-        reason: 'brokerUnreachable',
+        reason: 'hostDidNotReturn',
         graceEndsAt: null,
       });
       const joins = tab.stats.joins;
@@ -1004,7 +1033,7 @@ describe('player reconnect', () => {
       expect(tab.stats.open).toBe(0);
       expect(tab.store.getState()).toMatchObject({
         status: 'roomClosed',
-        reason: 'hostUnreachable',
+        reason: 'hostDidNotReturn',
       });
       expect(vi.getTimerCount()).toBe(0);
     });
