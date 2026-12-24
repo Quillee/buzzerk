@@ -63,6 +63,10 @@ function playerNames(page: Page): Locator {
   return page.getByRole('list', { name: 'Players' }).getByRole('listitem');
 }
 
+function playerRow(page: Page, name: string): Locator {
+  return playerNames(page).filter({ hasText: name });
+}
+
 function buzzButton(page: Page): Locator {
   return page.getByRole('button', { name: 'Buzz' });
 }
@@ -152,7 +156,9 @@ test.describe('round', () => {
     await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
   });
 
-  test('a player closing their tab keeps their name on the host list', async ({ browser }) => {
+  test('a player closing their tab stays on the host list, marked away with a Remove button', async ({
+    browser,
+  }) => {
     const { host, code } = await hostRoom(browser);
     const ada = await openPage(browser, PHONE);
     await joinFromLanding(ada, code, 'Ada');
@@ -164,7 +170,13 @@ test.describe('round', () => {
 
     await ada.close({ runBeforeUnload: false });
     await host.waitForTimeout(DISCONNECT_NOTICE_MS);
-    await expect(playerNames(host)).toHaveText(['Ada', 'Ben']);
+
+    await expect(playerNames(host)).toHaveCount(2);
+    await expect(playerNames(host)).toContainText(['Ada', 'Ben']);
+    await expect(playerRow(host, 'Ada')).toContainText('away');
+    await expect(playerRow(host, 'Ada').getByRole('button', { name: 'Remove Ada' })).toBeVisible();
+    await expect(playerRow(host, 'Ben')).not.toContainText('away');
+    await expect(playerRow(host, 'Ben').getByRole('button')).toHaveCount(0);
   });
 
   test('the host navigating away shows players Host disconnected', async ({ browser }) => {

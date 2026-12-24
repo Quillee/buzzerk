@@ -5,11 +5,14 @@ import { createBrowserStore } from './browserPorts';
 import { createMemoryStore, type MemoryStore } from './fakePorts';
 import {
   HOST_ROOM_KEY,
+  MAX_SAVED_ROOMS,
+  type HostRoomData,
   PLAYER_SEAT_KEY,
   SAVE_VERSION,
   SAVE_MAX_AGE_MS,
   createHostRoomSave,
   createPlayerSeats,
+  createHostTabMarker,
   createTabMarker,
 } from './savedSessions';
 
@@ -49,15 +52,24 @@ function setup(now = NOW) {
   };
 }
 
-const rawHost = (overrides: Readonly<Record<string, unknown>> = {}): string =>
-  JSON.stringify({
-    version: SAVE_VERSION,
-    savedAt: NOW,
-    state: room,
-    seatSecrets: { p1: secret('a'), p2: secret('b') },
-    brokerToken: secret('t'),
-    ...overrides,
-  });
+const rawEntry = (overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
+  savedAt: NOW,
+  state: room,
+  seatSecrets: { p1: secret('a'), p2: secret('b') },
+  brokerToken: secret('t'),
+  ...overrides,
+});
+
+const rawHost = (
+  overrides: Readonly<Record<string, unknown>> = {},
+  version: unknown = SAVE_VERSION,
+): string => JSON.stringify({ version, entries: [rawEntry(overrides)] });
+
+const roomWith = (roomCode: string): HostRoomData => ({
+  state: { ...room, code: roomCode as RoomCode },
+  seatSecrets,
+  brokerToken: secret('t'),
+});
 
 const rawSeat = (overrides: Readonly<Record<string, unknown>> = {}): string =>
   JSON.stringify({
@@ -74,19 +86,22 @@ describe('host room save', () => {
   it('loads what it saved, state and secrets intact', () => {
     const { host } = setup();
     expect(host.save(hostInput)).toEqual(ok(undefined));
-    expect(host.load()).toEqual(ok({ ...hostInput, savedAt: NOW }));
+    expect(host.load(code)).toEqual(ok({ ...hostInput, savedAt: NOW }));
   });
 
   it('keeps secrets beside the room state, never inside it', () => {
     const { host, store } = setup();
     host.save(hostInput);
-    const saved: unknown = JSON.parse(String(store.raw.get(HOST_ROOM_KEY)));
-    expect(JSON.stringify((saved as { state: unknown }).state)).not.toContain(secret('a'));
-    expect(JSON.stringify((saved as { state: unknown }).state)).not.toContain(secret('t'));
+    const saved = JSON.parse(String(store.raw.get(HOST_ROOM_KEY))) as {
+      entries: readonly { state: unknown }[];
+    };
+    expect(JSON.stringify(saved.entries[0]?.state)).not.toContain(secret('a'));
+    expect(JSON.stringify(saved.entries[0]?.state)).not.toContain(secret('t'));
   });
 
   it('reports nothing saved', () => {
-    expect(setup().host.load()).toEqual(err('none'));
+    expect(setup().host.load(code)).toEqual(err('none'));
+    expect(setup().host.list()).toEqual(ok({ rooms: [], problems: [] }));
   });
 
   it('survives a refresh through the real browser storage wrapper', () => {
@@ -95,17 +110,17 @@ describe('host room save', () => {
     const store = createBrowserStore(() => storage);
     const host = createHostRoomSave({ store, clock: () => NOW });
     host.save(hostInput);
-    expect(createHostRoomSave({ store, clock: () => NOW }).load()).toEqual(
+    expect(createHostRoomSave({ store, clock: () => NOW }).load(code)).toEqual(
       ok({ ...hostInput, savedAt: NOW }),
     );
     storage.clear();
   });
 
-  it('clear removes the save', () => {
+  it('remove deletes that room', () => {
     const { host } = setup();
     host.save(hostInput);
-    expect(host.clear()).toEqual(ok(undefined));
-    expect(host.load()).toEqual(err('none'));
+    expect(host.remove(code)).toEqual(ok(undefined));
+    expect(host.load(code)).toEqual(err('none'));
   });
 
   it('refuses to save a secret for a player not in the room', () => {
@@ -136,15 +151,16 @@ describe('host room save', () => {
       err('storageUnavailable'),
     );
     store.setBroken(false);
-    expect(host.load()).toEqual(ok({ ...hostInput, savedAt: NOW }));
+    expect(host.load(code)).toEqual(ok({ ...hostInput, savedAt: NOW }));
   });
 
   it('reports storage that cannot be read', () => {
     const { host, store } = setup();
     host.save(hostInput);
     store.setBroken(true);
-    expect(host.load()).toEqual(err('storageUnavailable'));
-    expect(host.clear()).toEqual(err('storageUnavailable'));
+    expect(host.load(code)).toEqual(err('storageUnavailable'));
+    expect(host.list()).toEqual(err('storageUnavailable'));
+    expect(host.remove(code)).toEqual(err('storageUnavailable'));
   });
 
   it('reports storage that throws from the real wrapper', () => {
@@ -153,7 +169,7 @@ describe('host room save', () => {
     });
     const host = createHostRoomSave({ store, clock: () => NOW });
     expect(host.save(hostInput)).toEqual(err('storageUnavailable'));
-    expect(host.load()).toEqual(err('storageUnavailable'));
+    expect(host.load(code)).toEqual(err('storageUnavailable'));
   });
 
   it('reports a full storage as unavailable', () => {
@@ -171,14 +187,162 @@ describe('host room save', () => {
     expect(host.save(hostInput)).toEqual(err('storageUnavailable'));
   });
 
+  describe('several rooms', () => {
+    it('keeps each room under its own code, newest first', () => {
+      const { host } = setup();
+      host.save(roomWith('AAAA'));
+      host.save(roomWith('BBBB'));
+      host.save(roomWith('CCCC'));
+      const listed = host.list();
+      expect(listed.success && listed.data.rooms.map((saved) => saved.state.code)).toEqual([
+        'CCCC',
+        'BBBB',
+        'AAAA',
+      ]);
+    });
+
+    it('saving a room again replaces it and moves it first', () => {
+      const { host } = setup();
+      host.save(roomWith('AAAA'));
+      host.save(roomWith('BBBB'));
+      host.save({ ...roomWith('AAAA'), brokerToken: secret('u') });
+      const listed = host.list();
+      expect(listed.success && listed.data.rooms.map((saved) => saved.state.code)).toEqual([
+        'AAAA',
+        'BBBB',
+      ]);
+      expect(host.load('AAAA' as RoomCode)).toMatchObject({
+        data: { brokerToken: secret('u') },
+      });
+    });
+
+    it('the fourth room evicts the oldest', () => {
+      const { host } = setup();
+      for (const roomCode of ['AAAA', 'BBBB', 'CCCC', 'DDDD']) host.save(roomWith(roomCode));
+      expect(host.load('AAAA' as RoomCode)).toEqual(err('none'));
+      expect(host.load('DDDD' as RoomCode).success).toBe(true);
+      expect(MAX_SAVED_ROOMS).toBe(3);
+    });
+
+    it('removing one room keeps the others', () => {
+      const { host } = setup();
+      host.save(roomWith('AAAA'));
+      host.save(roomWith('BBBB'));
+      host.remove('AAAA' as RoomCode);
+      expect(host.load('AAAA' as RoomCode)).toEqual(err('none'));
+      expect(host.load('BBBB' as RoomCode).success).toBe(true);
+    });
+
+    it('removing a room that is not saved is harmless', () => {
+      const { host } = setup();
+      host.save(roomWith('AAAA'));
+      expect(host.remove('ZZZZ' as RoomCode)).toEqual(ok(undefined));
+      expect(host.load('AAAA' as RoomCode).success).toBe(true);
+    });
+
+    it('one corrupt entry does not lose the others', () => {
+      const { host, store } = setup();
+      store.raw.set(
+        HOST_ROOM_KEY,
+        JSON.stringify({
+          version: SAVE_VERSION,
+          entries: [
+            rawEntry({ state: { ...roomWith('AAAA').state } }),
+            rawEntry({ state: { ...roomWith('BBBB').state, phase: 'bogus' } }),
+            'junk',
+            rawEntry({ state: { ...roomWith('CCCC').state } }),
+          ],
+        }),
+      );
+      const listed = host.list();
+      expect(listed.success && listed.data.rooms.map((saved) => saved.state.code)).toEqual([
+        'AAAA',
+        'CCCC',
+      ]);
+      expect(listed.success && listed.data.problems).toEqual(['corrupt', 'corrupt']);
+      const stored = JSON.parse(String(store.raw.get(HOST_ROOM_KEY))) as { entries: unknown[] };
+      expect(stored.entries).toHaveLength(2);
+    });
+
+    it('an expired entry is dropped and a fresh one kept', () => {
+      const { host, store } = setup();
+      store.raw.set(
+        HOST_ROOM_KEY,
+        JSON.stringify({
+          version: SAVE_VERSION,
+          entries: [
+            rawEntry({ state: roomWith('BBBB').state }),
+            rawEntry({ savedAt: NOW - SAVE_MAX_AGE_MS - 1, state: roomWith('AAAA').state }),
+          ],
+        }),
+      );
+      expect(host.load('AAAA' as RoomCode)).toEqual(err('expired'));
+      expect(host.load('AAAA' as RoomCode)).toEqual(err('none'));
+      expect(host.load('BBBB' as RoomCode).success).toBe(true);
+    });
+
+    it('a room the rules cannot produce is dropped and the others kept', () => {
+      const { host } = setup();
+      host.save(roomWith('AAAA'));
+      const impossible = roomWith('BBBB');
+      host.save({
+        ...impossible,
+        state: { ...impossible.state, barred: [{ playerId: adaId, reason: 'incorrect' }] },
+      });
+      expect(host.load('BBBB' as RoomCode)).toEqual(err('invalidRoom'));
+      expect(host.load('BBBB' as RoomCode)).toEqual(err('none'));
+      expect(host.load('AAAA' as RoomCode).success).toBe(true);
+    });
+
+    it('a room saved ahead of the clock is kept, not listed, and reported', () => {
+      const { host, store } = setup();
+      host.save(roomWith('AAAA'));
+      store.raw.set(
+        HOST_ROOM_KEY,
+        JSON.stringify({
+          version: SAVE_VERSION,
+          entries: [
+            rawEntry({ savedAt: NOW + 10 * 60_000, state: roomWith('BBBB').state }),
+            rawEntry({ state: roomWith('AAAA').state }),
+          ],
+        }),
+      );
+      const listed = host.list();
+      expect(listed.success && listed.data.rooms.map((saved) => saved.state.code)).toEqual([
+        'AAAA',
+      ]);
+      expect(listed.success && listed.data.problems).toEqual(['clockSkew']);
+      expect(host.load('BBBB' as RoomCode)).toEqual(err('clockSkew'));
+      const stored = JSON.parse(String(store.raw.get(HOST_ROOM_KEY))) as { entries: unknown[] };
+      expect(stored.entries).toHaveLength(2);
+    });
+
+    it('treats the old single-room shape as corrupt and discards it', () => {
+      const { host, store } = setup();
+      store.raw.set(HOST_ROOM_KEY, JSON.stringify({ version: SAVE_VERSION, ...rawEntry() }));
+      expect(host.list()).toEqual(err('corrupt'));
+      expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
+    });
+  });
+
   describe('discards what it cannot trust', () => {
     it.each([
       ['not JSON', '{nope'],
       ['an array', '[]'],
       ['null', 'null'],
       ['a string', '"x"'],
-      ['no version', rawHost({ version: undefined })],
-      ['a text version', rawHost({ version: '1' })],
+      ['no version', JSON.stringify({ entries: [] })],
+      ['a text version', JSON.stringify({ version: '1', entries: [] })],
+      ['no entries', JSON.stringify({ version: SAVE_VERSION })],
+      ['entries that are not a list', JSON.stringify({ version: SAVE_VERSION, entries: {} })],
+    ])('%s', (_name, raw) => {
+      const { host, store } = setup();
+      store.raw.set(HOST_ROOM_KEY, raw);
+      expect(host.load(code)).toEqual(err('corrupt'));
+      expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
+    });
+
+    it.each([
       ['no timestamp', rawHost({ savedAt: undefined })],
       ['a non-numeric timestamp', rawHost({ savedAt: 'now' })],
       ['a room that fails the room parser', rawHost({ state: { ...room, phase: 'bogus' } })],
@@ -193,17 +357,21 @@ describe('host room save', () => {
       ['secrets that are not an object', rawHost({ seatSecrets: [] })],
       ['no broker token', rawHost({ brokerToken: undefined })],
       ['a short broker token', rawHost({ brokerToken: 'short' })],
-    ])('%s', (_name, raw) => {
+    ])('an entry with %s is dropped', (_name, raw) => {
       const { host, store } = setup();
       store.raw.set(HOST_ROOM_KEY, raw);
-      expect(host.load()).toEqual(err('corrupt'));
-      expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(host.list()).toEqual(ok({ rooms: [], problems: ['corrupt'] }));
+      expect(host.load(code)).toEqual(err('none'));
+      expect(JSON.parse(String(store.raw.get(HOST_ROOM_KEY)))).toEqual({
+        version: SAVE_VERSION,
+        entries: [],
+      });
     });
 
     it('keeps a save stamped in the future and reports clock skew', () => {
       const { host, store } = setup();
       store.raw.set(HOST_ROOM_KEY, rawHost({ savedAt: NOW + 10 * 60_000 }));
-      expect(host.load()).toEqual(err('clockSkew'));
+      expect(host.load(code)).toEqual(err('clockSkew'));
       expect(store.raw.has(HOST_ROOM_KEY)).toBe(true);
     });
 
@@ -211,15 +379,15 @@ describe('host room save', () => {
       const { host, clock } = setup();
       host.save(hostInput);
       clock.now = NOW - 10 * 60_000;
-      expect(host.load()).toEqual(err('clockSkew'));
+      expect(host.load(code)).toEqual(err('clockSkew'));
       clock.now = NOW;
-      expect(host.load().success).toBe(true);
+      expect(host.load(code).success).toBe(true);
     });
 
     it('a save from another version', () => {
       const { host, store } = setup();
-      store.raw.set(HOST_ROOM_KEY, rawHost({ version: SAVE_VERSION + 1 }));
-      expect(host.load()).toEqual(err('wrongVersion'));
+      store.raw.set(HOST_ROOM_KEY, rawHost({}, SAVE_VERSION + 1));
+      expect(host.load(code)).toEqual(err('wrongVersion'));
       expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
     });
 
@@ -227,15 +395,16 @@ describe('host room save', () => {
       const { host, store, clock } = setup();
       host.save(hostInput);
       clock.now = NOW + SAVE_MAX_AGE_MS + 1;
-      expect(host.load()).toEqual(err('expired'));
-      expect(store.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(host.load(code)).toEqual(err('expired'));
+      expect(host.load(code)).toEqual(err('none'));
+      expect(store.raw.has(HOST_ROOM_KEY)).toBe(true);
     });
 
     it('still accepts a save exactly 12 hours old', () => {
       const { host, clock } = setup();
       host.save(hostInput);
       clock.now = NOW + SAVE_MAX_AGE_MS;
-      expect(host.load().success).toBe(true);
+      expect(host.load(code).success).toBe(true);
     });
   });
 
@@ -516,5 +685,41 @@ describe('tab marker', () => {
     session.setBroken(true);
     expect(marker.isSet()).toBe(false);
     expect(() => marker.set()).not.toThrow();
+  });
+});
+
+describe('host tab marker', () => {
+  const abcd = 'ABCD' as RoomCode;
+
+  it('names the room this tab hosts and survives a refresh', () => {
+    const session = createMemoryStore();
+    expect(createHostTabMarker(session).get()).toBeNull();
+    createHostTabMarker(session).set(abcd);
+    expect(createHostTabMarker(session).get()).toBe(abcd);
+  });
+
+  it('can be cleared', () => {
+    const session = createMemoryStore();
+    const marker = createHostTabMarker(session);
+    marker.set(abcd);
+    marker.clear();
+    expect(marker.get()).toBeNull();
+  });
+
+  it('ignores a value that is not a room code', () => {
+    const session = createMemoryStore();
+    session.set('buzzerk:tab:host', '1');
+    expect(createHostTabMarker(session).get()).toBeNull();
+    session.set('buzzerk:tab:host', 'abcd');
+    expect(createHostTabMarker(session).get()).toBeNull();
+  });
+
+  it('reads as no room when storage throws, so a new tab asks first', () => {
+    const session = createMemoryStore();
+    const marker = createHostTabMarker(session);
+    marker.set(abcd);
+    session.setBroken(true);
+    expect(marker.get()).toBeNull();
+    expect(() => marker.set(abcd)).not.toThrow();
   });
 });

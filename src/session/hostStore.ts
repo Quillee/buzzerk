@@ -17,7 +17,7 @@ import type { ProofCrypto, SecureRandom } from '../recovery/ports';
 import { generateToken, verifyProof } from '../recovery/seatProof';
 import type { HostRoomData } from '../recovery/savedSessions';
 import type { LockHandle } from '../recovery/ports';
-import { loadResumableRoom, type HostRecovery, type ResumeError } from './hostRecovery';
+import { planHostStart, type HostRecovery, type ResumeError } from './hostRecovery';
 import { checkJoin, createRoom, reduceRoom } from '../domain/reducer';
 import type { HostTransport, Transport, TransportError, Unsubscribe } from '../domain/transport';
 import {
@@ -80,7 +80,11 @@ type HostStoreBaseDeps = {
 };
 
 export type HostStoreDeps = HostStoreBaseDeps & { readonly code: RoomCode };
-export type ResumeHostDeps = HostStoreBaseDeps & { readonly recovery: HostRecovery };
+export type ResumeHostDeps = HostStoreBaseDeps & {
+  readonly recovery: HostRecovery;
+  // Which saved room to resume; by default the one the start plan picks.
+  readonly code?: RoomCode;
+};
 
 type Start =
   | { readonly kind: 'new'; readonly code: RoomCode }
@@ -176,19 +180,40 @@ export async function resumeHostRoom(
   deps: ResumeHostDeps,
 ): Promise<Result<HostStore, ResumeError>> {
   const { rooms, lock } = deps.recovery;
-  const peeked = loadResumableRoom(rooms);
+  const chosen = deps.code === undefined ? await chooseRoom(deps.recovery) : ok(deps.code);
+  if (!chosen.success) return chosen;
+  const code = chosen.data;
+  const peeked = rooms.load(code);
   if (!peeked.success) return peeked;
-  const code = peeked.data.state.code;
   const acquired = await lock.acquire(code);
-  if (!acquired.success)
+  if (!acquired.success) {
     return err(acquired.error === 'held' ? 'openElsewhere' : 'locksUnavailable');
+  }
   // Read again now that no other tab can write: the save may have changed while waiting.
-  const loaded = loadResumableRoom(rooms);
+  const loaded = rooms.load(code);
   if (!loaded.success) {
     acquired.data.release();
     return loaded;
   }
   return ok(buildHostStore(deps, { kind: 'resumed', data: loaded.data, lock: acquired.data }));
+}
+
+async function chooseRoom(recovery: HostRecovery): Promise<Result<RoomCode, ResumeError>> {
+  const plan = await planHostStart(recovery);
+  switch (plan.kind) {
+    case 'resume':
+      return ok(plan.code);
+    case 'newRoom':
+      return err('none');
+    case 'openElsewhere':
+      return err('openElsewhere');
+    case 'cannotResume':
+      return err(plan.reason);
+    default: {
+      const unreachable: never = plan;
+      return unreachable;
+    }
+  }
 }
 
 function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
@@ -271,9 +296,8 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     reconcileBuzzWindow();
   }
 
-  function persist(): void {
+  function persist(room: RoomState = store.getState().room): void {
     if (!persisting || recovery === undefined || brokerToken === undefined) return;
-    const { room } = store.getState();
     const seatSecrets = new Map<PlayerId, string>();
     for (const player of room.players) {
       const secret = secretByPlayer.get(player.id);
@@ -457,13 +481,20 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     clearJoinTimer(peer);
     clearChallenge(peer);
     playerByPeer.set(peer, playerId);
+    secretByPlayer.set(playerId, secret.data);
+    // A crash between sending the secret and saving it would leave a seat nobody can prove.
+    const joiner = { id: playerId, name: checked.data };
+    persist(reduceRoom(store.getState().room, { type: 'playerJoined', player: joiner }));
     hostTransport?.send(peer, { type: 'joinAccepted', playerId });
     hostTransport?.send(peer, { type: 'seatGranted', seatSecret: secret.data });
     // The send can drop the peer synchronously; joining it now would leave a ghost.
-    if (playerByPeer.get(peer) !== playerId) return;
-    secretByPlayer.set(playerId, secret.data);
+    if (playerByPeer.get(peer) !== playerId) {
+      secretByPlayer.delete(playerId);
+      persist();
+      return;
+    }
     peerByPlayer.set(playerId, peer);
-    dispatch({ type: 'playerJoined', player: { id: playerId, name: checked.data } });
+    dispatch({ type: 'playerJoined', player: joiner });
   }
 
   function handleRejoin(peer: PeerId, playerId: PlayerId): void {
@@ -629,8 +660,9 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     if (closed) return;
     closed = true;
     persisting = false;
+    let deleted = true;
     if (deleteSave && recovery !== undefined && ownsSave) {
-      recovery.rooms.clear();
+      deleted = recovery.rooms.remove(code).success;
       recovery.tab.clear();
     }
     releaseLock();
@@ -655,7 +687,7 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     unsubscribes = [];
     if (hostTransport !== null) endConnections(hostTransport);
     hostTransport = null;
-    store.setState({ status: 'closed' });
+    store.setState(deleted ? { status: 'closed' } : { status: 'closed', persistence: 'failing' });
   }
 
   function releaseLock(): void {
@@ -708,7 +740,6 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
   void begin().then((result) => {
     if (closed) {
       if (result.success) result.data.close();
-      releaseLock();
       return;
     }
     if (!result.success) {
@@ -726,7 +757,7 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     heartbeatTimer = setInterval(checkHeartbeats, HEARTBEAT_CHECK_MS);
     store.setState({ status: 'open' });
     if (recovery !== undefined && lockHandle !== null) {
-      recovery.tab.set();
+      recovery.tab.set(code);
       persisting = true;
       persist();
     }

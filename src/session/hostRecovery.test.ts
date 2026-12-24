@@ -15,7 +15,7 @@ import type { LockHandle, RoomLock } from '../recovery/ports';
 import {
   createHostRoomSave,
   createPlayerSeats,
-  createTabMarker,
+  createHostTabMarker,
   HOST_ROOM_KEY,
   SAVE_MAX_AGE_MS,
   type HostRoomSave,
@@ -79,12 +79,22 @@ function newBrowser(options: BrowserOptions = {}): Browser {
     session,
     lock,
     rooms,
-    recovery: { rooms, lock, tab: createTabMarker(session, 'host') },
+    recovery: { rooms, lock, tab: createHostTabMarker(session) },
     clockNow,
   };
 }
 
 const hostClock = (browser: Browser) => () => Date.now() + browser.clockNow.offset;
+
+// Another tab of the same browser: shared storage and locks, its own session storage.
+function otherTab(browser: Browser): Browser {
+  const session = createMemoryStore();
+  return {
+    ...browser,
+    session,
+    recovery: { ...browser.recovery, tab: createHostTabMarker(session) },
+  };
+}
 
 function hostDeps(network: FakeNetwork, browser: Browser, peerId = 'host', transport?: Transport) {
   return {
@@ -143,7 +153,8 @@ const scoreOf = (host: HostStore, name: string) =>
   players(host).find((player) => player.name === name)?.score;
 const presenceOf = (host: HostStore, name: string) =>
   players(host).find((player) => player.name === name)?.presence;
-const saved = (browser: Browser) => expectOk(browser.rooms.load());
+const saved = (browser: Browser, code: RoomCode = CODE) => expectOk(browser.rooms.load(code));
+const hasSave = (browser: Browser, code: RoomCode = CODE) => browser.rooms.load(code).success;
 
 async function score(host: HostStore, tab: Tab): Promise<void> {
   host.getState().arm();
@@ -224,7 +235,7 @@ describe('host room recovery', () => {
       expect(host.getState().persistence).toBe('saved');
       expect(saved(browser).state).toEqual(host.getState().room);
       expect(saved(browser).brokerToken).toHaveLength(43);
-      expect(createTabMarker(browser.session, 'host').isSet()).toBe(true);
+      expect(createHostTabMarker(browser.session).get()).toBe(CODE);
     });
 
     it('takes the lock before it asks the broker for the code', async () => {
@@ -284,7 +295,7 @@ describe('host room recovery', () => {
               ...hosted.data,
               send: (peer, message) => {
                 if (message.type === 'snapshot') {
-                  const onDisk = browser.rooms.load();
+                  const onDisk = browser.rooms.load(CODE);
                   sentScores.push({
                     sent: message.state.players[0]?.score ?? -1,
                     saved: onDisk.success ? (onDisk.data.state.players[0]?.score ?? -1) : -2,
@@ -556,7 +567,7 @@ describe('host room recovery', () => {
 
       expect(expectErr(result)).toBe('locksUnavailable');
       expect(events).toEqual([]);
-      expect(first.rooms.load().success).toBe(true);
+      expect(first.rooms.load(CODE).success).toBe(true);
     });
 
     it('reads the save again once it holds the lock', async () => {
@@ -567,7 +578,7 @@ describe('host room recovery', () => {
       const lock: RoomLock = {
         isHeld: first.lock.isHeld,
         acquire: (code) => {
-          first.rooms.clear();
+          first.rooms.remove(CODE);
           return first.lock.acquire(code);
         },
       };
@@ -604,7 +615,7 @@ describe('host room recovery', () => {
       const result = await resume(network, browser);
 
       expect(expectErr(result)).toBe('expired');
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(hasSave(browser)).toBe(false);
     });
 
     it('reports a clock that moved back and keeps the save', async () => {
@@ -655,7 +666,7 @@ describe('host room recovery', () => {
       const result = await resume(network, browser);
 
       expect(expectErr(result)).toBe('invalidRoom');
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(hasSave(browser)).toBe(false);
       expect(await lockIsFree(browser)).toBe(true);
     });
 
@@ -675,7 +686,7 @@ describe('host room recovery', () => {
 
       expect(store.getState().status).toBe('failed');
       expect(store.getState().error).toBe('codeTaken');
-      expect(browser.rooms.load().success).toBe(true);
+      expect(browser.rooms.load(CODE).success).toBe(true);
       expect(await lockIsFree(browser)).toBe(true);
     });
 
@@ -706,8 +717,8 @@ describe('host room recovery', () => {
 
       expect(ann.store.getState().status).toBe('roomClosed');
       expect(ann.store.getState().reason).toBe('hostClosed');
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(false);
-      expect(createTabMarker(browser.session, 'host').isSet()).toBe(false);
+      expect(hasSave(browser)).toBe(false);
+      expect(createHostTabMarker(browser.session).get()).toBeNull();
       expect(await lockIsFree(browser)).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     });
@@ -722,8 +733,8 @@ describe('host room recovery', () => {
       await settle(1_000);
 
       expect(ann.store.getState().status).not.toBe('roomClosed');
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(true);
-      expect(createTabMarker(browser.session, 'host').isSet()).toBe(true);
+      expect(hasSave(browser)).toBe(true);
+      expect(createHostTabMarker(browser.session).get()).toBe(CODE);
       expect(await lockIsFree(browser)).toBe(true);
       ann.store.getState().close();
     });
@@ -752,7 +763,7 @@ describe('host room recovery', () => {
       await settle(0);
 
       expect(await lockIsFree(browser)).toBe(true);
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(hasSave(browser)).toBe(false);
     });
 
     it('deletes a resumed room that never finished opening when it is closed on purpose', async () => {
@@ -765,36 +776,35 @@ describe('host room recovery', () => {
       resumed.getState().closeRoom();
       await settle(0);
 
-      expect(browser.local.raw.has(HOST_ROOM_KEY)).toBe(false);
+      expect(hasSave(browser)).toBe(false);
       expect(await lockIsFree(browser)).toBe(true);
     });
   });
 
   describe('starting a new room while a save exists', () => {
-    it('replaces the old save only after the new room is hosted', async () => {
+    it('saves the new room beside the old one, and only after it is hosted', async () => {
       const network = createFakeNetwork();
       const browser = newBrowser();
       const old = await openNewHost(network, browser, 'old', OTHER_CODE);
       await crashHost(network, old, 'old');
-      expect(saved(browser).state.code).toBe(OTHER_CODE);
+      expect(saved(browser, OTHER_CODE).state.code).toBe(OTHER_CODE);
 
       const events: string[] = [];
       const transport = network.createTransport({ peerId: 'host' });
       const slow: Transport = {
         join: transport.join,
         host: async (code, options) => {
-          events.push(
-            `hosting:${browser.rooms.load().success ? saved(browser).state.code : 'none'}`,
-          );
+          events.push(`hosting:${hasSave(browser, OTHER_CODE)}:${hasSave(browser, CODE)}`);
           return transport.host(code, options);
         },
       };
       const host = createHostStore({ ...hostDeps(network, browser, 'host', slow), code: CODE });
       await settle(0);
 
-      expect(events).toEqual([`hosting:${OTHER_CODE}`]);
+      expect(events).toEqual(['hosting:true:false']);
       expect(host.getState().status).toBe('open');
       expect(saved(browser).state.code).toBe(CODE);
+      expect(saved(browser, OTHER_CODE).state.code).toBe(OTHER_CODE);
       host.getState().close();
     });
 
@@ -809,7 +819,7 @@ describe('host room recovery', () => {
 
       expect(host.getState().status).toBe('failed');
       expect(host.getState().error).toBe('codeTaken');
-      expect(saved(browser).state.code).toBe(OTHER_CODE);
+      expect(saved(browser, OTHER_CODE).state.code).toBe(OTHER_CODE);
       expect(await lockIsFree(browser, CODE)).toBe(true);
     });
 
@@ -823,7 +833,7 @@ describe('host room recovery', () => {
       host.getState().closeRoom();
       await settle(0);
 
-      expect(saved(browser).state.code).toBe(OTHER_CODE);
+      expect(saved(browser, OTHER_CODE).state.code).toBe(OTHER_CODE);
     });
 
     it('fails with codeTaken when another tab already holds the lock for the code', async () => {
@@ -852,7 +862,7 @@ describe('host room recovery', () => {
       const host = await openNewHost(network, browser);
       await seat(network, 'Ann', createMemoryStore());
       await crashHost(network, host);
-      createTabMarker(browser.session, 'host').clear();
+      createHostTabMarker(browser.session).clear();
 
       expect(await planHostStart(browser.recovery)).toEqual({
         kind: 'resume',
@@ -907,6 +917,260 @@ describe('host room recovery', () => {
         reason: 'corrupt',
       });
       expect(await planHostStart(browser.recovery)).toEqual({ kind: 'newRoom' });
+    });
+  });
+
+  describe('two tabs, two rooms', () => {
+    const THIRD = 'EFGH' as RoomCode;
+    const FOURTH = 'JKLM' as RoomCode;
+
+    it('closing one tab’s room leaves the other tab’s save, and its refresh resumes it', async () => {
+      const network = createFakeNetwork();
+      const tabA = newBrowser();
+      const tabB = otherTab(tabA);
+      const hostA = await openNewHost(network, tabA, 'host-a', CODE);
+      await seat(network, 'Ann', createMemoryStore());
+      const hostB = await openNewHost(network, tabB, 'host-b', OTHER_CODE);
+      expect(hasSave(tabA, CODE)).toBe(true);
+      expect(hasSave(tabA, OTHER_CODE)).toBe(true);
+
+      hostB.getState().closeRoom();
+      await settle(2_000);
+
+      expect(hasSave(tabA, OTHER_CODE)).toBe(false);
+      expect(hasSave(tabA, CODE)).toBe(true);
+      await crashHost(network, hostA, 'host-a');
+      expect(await planHostStart(tabA.recovery)).toEqual({
+        kind: 'resume',
+        code: CODE,
+        playerCount: 1,
+        automatic: true,
+      });
+      const resumed = expectOk(await resumeHostRoom(hostDeps(network, tabA, 'host-a2')));
+      expect(resumed.getState().room.code).toBe(CODE);
+      resumed.getState().close();
+    });
+
+    it('starting a new room in a second tab leaves the first tab’s save, which keeps saving', async () => {
+      const network = createFakeNetwork();
+      const tabA = newBrowser();
+      const tabB = otherTab(tabA);
+      const hostA = await openNewHost(network, tabA, 'host-a', CODE);
+      const hostB = await openNewHost(network, tabB, 'host-b', OTHER_CODE);
+
+      hostA.getState().arm();
+      hostB.getState().arm();
+
+      expect(saved(tabA, CODE).state.code).toBe(CODE);
+      expect(saved(tabA, OTHER_CODE).state.code).toBe(OTHER_CODE);
+      expect(hostA.getState().persistence).toBe('saved');
+      expect(hostB.getState().persistence).toBe('saved');
+      hostA.getState().close();
+      hostB.getState().close();
+    });
+
+    it('lets the fourth room evict the oldest save', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const hosts: HostStore[] = [];
+      for (const [index, code] of [CODE, OTHER_CODE, THIRD, FOURTH].entries()) {
+        hosts.push(await openNewHost(network, otherTab(browser), `host-${index}`, code));
+      }
+
+      expect(hasSave(browser, CODE)).toBe(false);
+      for (const code of [OTHER_CODE, THIRD, FOURTH]) expect(hasSave(browser, code)).toBe(true);
+      for (const host of hosts) host.getState().close();
+    });
+
+    it('does not lose the other rooms when one entry is corrupt', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const hostA = await openNewHost(network, browser, 'host-a', CODE);
+      await crashHost(network, hostA, 'host-a');
+      const stored = JSON.parse(String(browser.local.raw.get(HOST_ROOM_KEY))) as {
+        entries: unknown[];
+      };
+      stored.entries.unshift({ savedAt: Date.now(), state: 'junk' });
+      browser.local.raw.set(HOST_ROOM_KEY, JSON.stringify(stored));
+
+      expect(await planHostStart(otherTab(browser).recovery)).toMatchObject({
+        kind: 'resume',
+        code: CODE,
+      });
+      expect(hasSave(browser, CODE)).toBe(true);
+    });
+
+    it('offers a new tab the newest room that is not open elsewhere', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const closed = await openNewHost(network, otherTab(browser), 'host-a', CODE);
+      await crashHost(network, closed, 'host-a');
+      const live = await openNewHost(network, otherTab(browser), 'host-b', OTHER_CODE);
+
+      const newTab = otherTab(browser);
+      expect(await planHostStart(newTab.recovery)).toMatchObject({
+        kind: 'resume',
+        code: CODE,
+        automatic: false,
+      });
+      const resumed = expectOk(await resumeHostRoom(hostDeps(network, newTab, 'host-c')));
+      expect(resumed.getState().room.code).toBe(CODE);
+
+      expect(await planHostStart(otherTab(browser).recovery)).toEqual({
+        kind: 'openElsewhere',
+        code: OTHER_CODE,
+      });
+      resumed.getState().close();
+      live.getState().close();
+    });
+
+    it('resumes the refreshed tab’s own room, not a newer one', async () => {
+      const network = createFakeNetwork();
+      const tabA = newBrowser();
+      const hostA = await openNewHost(network, tabA, 'host-a', CODE);
+      const hostB = await openNewHost(network, otherTab(tabA), 'host-b', OTHER_CODE);
+      await crashHost(network, hostA, 'host-a');
+      await crashHost(network, hostB, 'host-b');
+
+      expect(await planHostStart(tabA.recovery)).toMatchObject({
+        kind: 'resume',
+        code: CODE,
+        automatic: true,
+      });
+      const resumed = expectOk(await resumeHostRoom(hostDeps(network, tabA, 'host-a2')));
+      expect(resumed.getState().room.code).toBe(CODE);
+      resumed.getState().close();
+    });
+  });
+
+  describe('lock and close edge cases', () => {
+    it('frees the lock when the store is closed while the broker is still being asked', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const inner = network.createTransport({ peerId: 'host' });
+      let answer: (() => void) | undefined;
+      const pending: Transport = {
+        join: inner.join,
+        host: (code, options) =>
+          new Promise((resolve) => {
+            answer = () => {
+              resolve(inner.host(code, options));
+            };
+          }),
+      };
+      const host = createHostStore({ ...hostDeps(network, browser, 'host', pending), code: CODE });
+      await settle(0);
+      expect(await lockIsFree(browser)).toBe(false);
+
+      host.getState().close();
+      answer?.();
+      await settle(0);
+
+      expect(await lockIsFree(browser)).toBe(true);
+      expect(await network.createTransport({ peerId: 'late' }).join(CODE)).toEqual({
+        success: false,
+        error: 'roomNotFound',
+      });
+    });
+
+    it('is refused by the lock alone when the transport would allow the room', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const holder = expectOk(await browser.lock.acquire(CODE));
+      const events: string[] = [];
+      const transport = hostCallSpy(network.createTransport({ peerId: 'host' }), events);
+
+      const host = createHostStore({
+        ...hostDeps(network, browser, 'host', transport),
+        code: CODE,
+      });
+      await settle(0);
+
+      expect(host.getState().status).toBe('failed');
+      expect(host.getState().error).toBe('codeTaken');
+      expect(events).toEqual([]);
+      holder.release();
+    });
+
+    it('saves a joining player and its seat secret before the secret is sent', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const inner = network.createTransport({ peerId: 'host' });
+      const checks: boolean[] = [];
+      const transport: Transport = {
+        join: inner.join,
+        host: async (code, options) => {
+          const hosted = await inner.host(code, options);
+          if (!hosted.success) return hosted;
+          return {
+            success: true,
+            data: {
+              ...hosted.data,
+              send: (peer, message) => {
+                if (message.type === 'seatGranted') {
+                  const onDisk = browser.rooms.load(CODE);
+                  checks.push(
+                    onDisk.success &&
+                      onDisk.data.state.players.length === 1 &&
+                      [...onDisk.data.seatSecrets.values()][0] === message.seatSecret,
+                  );
+                }
+                hosted.data.send(peer, message);
+              },
+            },
+          };
+        },
+      };
+      const host = createHostStore({
+        ...hostDeps(network, browser, 'host', transport),
+        code: CODE,
+      });
+      await settle(0);
+
+      const client = await rawClient(network, 'raw');
+      client.transport.send({ type: 'join', name: 'Raw' });
+      await settle(100);
+
+      expect(checks).toEqual([true]);
+      host.getState().close();
+    });
+
+    it('does not keep a player in the save when the join drops while it is answered', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const host = await openNewHost(network, browser);
+      const client = await rawClient(network, 'raw');
+      client.transport.send({ type: 'join', name: 'Raw' });
+      await settle(100);
+
+      expect(saved(browser).state.players).toHaveLength(1);
+      expect(saved(browser).seatSecrets.size).toBe(1);
+      host.getState().close();
+    });
+
+    it('shows that the room could not be deleted when closed on purpose', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const host = await openNewHost(network, browser);
+      expect(host.getState().persistence).toBe('saved');
+      browser.local.setBroken(true);
+
+      host.getState().closeRoom();
+      await settle(0);
+
+      expect(host.getState().status).toBe('closed');
+      expect(host.getState().persistence).toBe('failing');
+    });
+
+    it('stays saved when the room is deleted cleanly', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const host = await openNewHost(network, browser);
+
+      host.getState().closeRoom();
+      await settle(0);
+
+      expect(host.getState().persistence).toBe('saved');
     });
   });
 });

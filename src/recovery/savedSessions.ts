@@ -5,6 +5,7 @@ import { isToken } from '../domain/tokens';
 import { MAX_NAME_LENGTH, type PlayerId, type RoomCode, type RoomState } from '../domain/types';
 import type { Clock } from '../session/clock';
 import type { KeyValueStore, StorageError } from './ports';
+import { checkRestorableRoom } from './restorableRoom';
 
 export const SAVE_VERSION = 1;
 export const SAVE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
@@ -33,13 +34,6 @@ export type SeatData = {
 export type SavedSeat = SeatData & { readonly savedAt: number };
 
 type Dependencies = { readonly store: KeyValueStore; readonly clock: Clock };
-type Save<Data> = {
-  readonly save: (data: Data) => Result<void, SaveError>;
-  readonly load: () => Result<Data & { readonly savedAt: number }, LoadError>;
-  readonly clear: () => Result<void, StorageError>;
-};
-
-const corrupt = err('corrupt' as const);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -47,53 +41,6 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 function checkAge(savedAt: number, now: number): 'fresh' | 'expired' | 'clockSkew' {
   if (savedAt > now + MAX_CLOCK_SKEW_MS) return 'clockSkew';
   return now - savedAt > SAVE_MAX_AGE_MS ? 'expired' : 'fresh';
-}
-
-function createSave<Data>(
-  key: string,
-  { store, clock }: Dependencies,
-  toJson: (data: Data) => Result<Readonly<Record<string, unknown>>, 'invalidData'>,
-  fromJson: (raw: Readonly<Record<string, unknown>>) => Result<Data, 'corrupt'>,
-): Save<Data> {
-  const discard = (error: LoadError): Result<never, LoadError> => {
-    store.remove(key);
-    return err(error);
-  };
-
-  return {
-    save: (data) => {
-      const json = toJson(data);
-      if (!json.success) return json;
-      const text = JSON.stringify({ ...json.data, version: SAVE_VERSION, savedAt: clock() });
-      return store.set(key, text);
-    },
-    load: () => {
-      const stored = store.get(key);
-      if (!stored.success) return stored;
-      if (stored.data === null) return err('none');
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(stored.data);
-      } catch {
-        return discard('corrupt');
-      }
-      if (!isRecord(parsed) || typeof parsed.version !== 'number') return discard('corrupt');
-      if (parsed.version !== SAVE_VERSION) return discard('wrongVersion');
-
-      const savedAt = parsed.savedAt;
-      if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return discard('corrupt');
-      const now = clock();
-      const age = checkAge(savedAt, now);
-      if (age === 'clockSkew') return err('clockSkew');
-      if (age === 'expired') return discard('expired');
-
-      const data = fromJson(parsed);
-      if (!data.success) return discard('corrupt');
-      return ok({ ...data.data, savedAt });
-    },
-    clear: () => store.remove(key),
-  };
 }
 
 function matchesPlayers(state: RoomState, secrets: ReadonlyMap<PlayerId, string>): boolean {
@@ -105,28 +52,155 @@ function matchesPlayers(state: RoomState, secrets: ReadonlyMap<PlayerId, string>
   );
 }
 
-export type HostRoomSave = Save<HostRoomData>;
+export const MAX_SAVED_ROOMS = 3;
 
-export function createHostRoomSave(dependencies: Dependencies): HostRoomSave {
-  return createSave<HostRoomData>(
-    HOST_ROOM_KEY,
-    dependencies,
-    ({ state, seatSecrets, brokerToken }) => {
+export type RoomProblem = 'corrupt' | 'expired' | 'clockSkew' | 'invalidRoom';
+export type HostRoomLoadError = LoadError | 'invalidRoom';
+export type HostRoomList = {
+  readonly rooms: readonly SavedHostRoom[];
+  // What was dropped or set aside in this read, so that an empty list can still say why.
+  readonly problems: readonly RoomProblem[];
+};
+
+export type HostRoomSave = {
+  readonly save: (data: HostRoomData) => Result<void, SaveError>;
+  readonly list: () => Result<HostRoomList, LoadError>;
+  readonly load: (code: RoomCode) => Result<SavedHostRoom, HostRoomLoadError>;
+  readonly remove: (code: RoomCode) => Result<void, StorageError>;
+};
+
+type RoomEntry =
+  | { readonly kind: 'usable'; readonly room: SavedHostRoom; readonly raw: unknown }
+  | { readonly kind: 'skewed'; readonly code: string; readonly raw: unknown }
+  | { readonly kind: 'dropped'; readonly code: string | null; readonly reason: RoomProblem };
+
+function entryCode(raw: unknown): string | null {
+  if (!isRecord(raw) || !isRecord(raw.state)) return null;
+  const code = raw.state.code;
+  return typeof code === 'string' ? code : null;
+}
+
+function parseHostEntry(raw: unknown, now: number): RoomEntry {
+  const code = entryCode(raw);
+  if (!isRecord(raw)) return { kind: 'dropped', code, reason: 'corrupt' };
+  const dropped = (reason: RoomProblem): RoomEntry => ({ kind: 'dropped', code, reason });
+  const { savedAt } = raw;
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return dropped('corrupt');
+  const age = checkAge(savedAt, now);
+  if (age === 'expired') return dropped('expired');
+  if (age === 'clockSkew') {
+    return code === null ? dropped('corrupt') : { kind: 'skewed', code, raw };
+  }
+
+  const state = parseRoomState(raw.state);
+  if (!state.success || !isRecord(raw.seatSecrets) || !isToken(raw.brokerToken)) {
+    return dropped('corrupt');
+  }
+  const seatSecrets = new Map<PlayerId, string>();
+  for (const [id, secret] of Object.entries(raw.seatSecrets)) {
+    if (!isToken(secret)) return dropped('corrupt');
+    seatSecrets.set(id as PlayerId, secret);
+  }
+  if (!matchesPlayers(state.data, seatSecrets)) return dropped('corrupt');
+  if (!checkRestorableRoom(state.data).success) return dropped('invalidRoom');
+  return {
+    kind: 'usable',
+    raw,
+    room: { state: state.data, seatSecrets, brokerToken: raw.brokerToken, savedAt },
+  };
+}
+
+export function createHostRoomSave({ store, clock }: Dependencies): HostRoomSave {
+  const writeRaw = (entries: readonly unknown[]): Result<void, StorageError> =>
+    store.set(HOST_ROOM_KEY, JSON.stringify({ version: SAVE_VERSION, entries }));
+
+  const discard = (error: LoadError): Result<never, LoadError> => {
+    store.remove(HOST_ROOM_KEY);
+    return err(error);
+  };
+
+  // A damaged whole value is discarded; a damaged entry is dropped alone.
+  const readEntries = (): Result<readonly RoomEntry[], LoadError> => {
+    const stored = store.get(HOST_ROOM_KEY);
+    if (!stored.success) return stored;
+    if (stored.data === null) return ok([]);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stored.data);
+    } catch {
+      return discard('corrupt');
+    }
+    if (!isRecord(parsed) || typeof parsed.version !== 'number') return discard('corrupt');
+    if (parsed.version !== SAVE_VERSION) return discard('wrongVersion');
+    if (!Array.isArray(parsed.entries)) return discard('corrupt');
+
+    const now = clock();
+    const entries = (parsed.entries as readonly unknown[]).map((raw) => parseHostEntry(raw, now));
+    const kept = entries.filter((entry) => entry.kind !== 'dropped');
+    if (kept.length !== entries.length) {
+      writeRaw(kept.map((entry) => entry.raw));
+    }
+    return ok(entries);
+  };
+
+  return {
+    save: ({ state, seatSecrets, brokerToken }) => {
       if (!isToken(brokerToken) || !matchesPlayers(state, seatSecrets)) return err('invalidData');
-      return ok({ state, seatSecrets: Object.fromEntries(seatSecrets), brokerToken });
-    },
-    (raw) => {
-      const state = parseRoomState(raw.state);
-      if (!state.success || !isRecord(raw.seatSecrets) || !isToken(raw.brokerToken)) return corrupt;
-      const seatSecrets = new Map<PlayerId, string>();
-      for (const [id, secret] of Object.entries(raw.seatSecrets)) {
-        if (!isToken(secret)) return corrupt;
-        seatSecrets.set(id as PlayerId, secret);
+      const existing = readEntries();
+      if (!existing.success && existing.error === 'storageUnavailable') {
+        return err('storageUnavailable');
       }
-      if (!matchesPlayers(state.data, seatSecrets)) return corrupt;
-      return ok({ state: state.data, seatSecrets, brokerToken: raw.brokerToken });
+      const others = existing.success
+        ? existing.data
+            .filter((entry) => entry.kind !== 'dropped')
+            .filter(
+              (entry) =>
+                (entry.kind === 'usable' ? entry.room.state.code : entry.code) !== state.code,
+            )
+            .map((entry) => entry.raw)
+        : [];
+      const entry = {
+        savedAt: clock(),
+        state,
+        seatSecrets: Object.fromEntries(seatSecrets),
+        brokerToken,
+      };
+      return writeRaw([entry, ...others].slice(0, MAX_SAVED_ROOMS));
     },
-  );
+    list: () => {
+      const entries = readEntries();
+      if (!entries.success) return entries;
+      const rooms = entries.data.flatMap((entry) => (entry.kind === 'usable' ? [entry.room] : []));
+      const problems = entries.data.flatMap((entry): readonly RoomProblem[] => {
+        if (entry.kind === 'dropped') return [entry.reason];
+        return entry.kind === 'skewed' ? ['clockSkew'] : [];
+      });
+      return ok({ rooms, problems });
+    },
+    load: (code) => {
+      const entries = readEntries();
+      if (!entries.success) return entries;
+      for (const entry of entries.data) {
+        if (entry.kind === 'usable' && entry.room.state.code === code) return ok(entry.room);
+        if (entry.kind === 'skewed' && entry.code === code) return err('clockSkew');
+        if (entry.kind === 'dropped' && entry.code === code) return err(entry.reason);
+      }
+      return err('none');
+    },
+    remove: (code) => {
+      const entries = readEntries();
+      if (!entries.success) {
+        return entries.error === 'storageUnavailable' ? err('storageUnavailable') : ok(undefined);
+      }
+      const kept = entries.data.filter(
+        (entry): entry is Exclude<RoomEntry, { kind: 'dropped' }> =>
+          entry.kind !== 'dropped' &&
+          (entry.kind === 'usable' ? entry.room.state.code : entry.code) !== code,
+      );
+      const stillThere = entries.data.filter((entry) => entry.kind !== 'dropped').length;
+      return kept.length === stillThere ? ok(undefined) : writeRaw(kept.map((entry) => entry.raw));
+    },
+  };
 }
 
 const isSeatData = (code: unknown, playerId: unknown, name: unknown, secret: unknown): boolean => {
@@ -346,6 +420,32 @@ export function createTabMarker(session: KeyValueStore, role: 'host' | 'player')
     },
     clear: () => {
       session.remove(key);
+    },
+  };
+}
+
+export type HostTabMarker = {
+  readonly get: () => RoomCode | null;
+  readonly set: (code: RoomCode) => void;
+  readonly clear: () => void;
+};
+
+const HOST_MARKER_KEY = 'buzzerk:tab:host';
+
+// Names the room this tab hosts, so that a refresh resumes its own room and no other.
+export function createHostTabMarker(session: KeyValueStore): HostTabMarker {
+  return {
+    get: () => {
+      const stored = session.get(HOST_MARKER_KEY);
+      if (!stored.success || stored.data === null) return null;
+      const parsed = parseRoomCode(stored.data);
+      return parsed.success && parsed.data === stored.data ? parsed.data : null;
+    },
+    set: (code) => {
+      session.set(HOST_MARKER_KEY, code);
+    },
+    clear: () => {
+      session.remove(HOST_MARKER_KEY);
     },
   };
 }

@@ -809,6 +809,48 @@ describe('host seats and presence', () => {
       expect(client.ended.value).toBe(true);
     });
 
+    it('counts failed attempts per connection', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const first = await connect(network, 'first');
+      const second = await connect(network, 'second');
+      const reject = async (client: Client, playerId: string) => {
+        client.transport.send({ type: 'rejoin', playerId: playerId as PlayerId });
+        await settle(10);
+      };
+
+      await reject(first, 'one');
+      await reject(first, 'two');
+      await reject(second, 'one');
+      await reject(second, 'two');
+      expect(first.ended.value).toBe(false);
+      expect(second.ended.value).toBe(false);
+
+      await reject(first, 'three');
+      expect(first.ended.value).toBe(true);
+      expect(second.ended.value).toBe(false);
+      await reject(second, 'three');
+      expect(second.ended.value).toBe(true);
+    });
+
+    it('starts a new connection with the same peer id at zero', async () => {
+      const network = createFakeNetwork();
+      await openHost(network);
+      const first = await connect(network, 'same');
+      for (const playerId of ['one', 'two', 'three']) {
+        first.transport.send({ type: 'rejoin', playerId: playerId as PlayerId });
+        await settle(10);
+      }
+      expect(first.ended.value).toBe(true);
+
+      const again = await connect(network, 'same');
+      for (const playerId of ['one', 'two']) {
+        again.transport.send({ type: 'rejoin', playerId: playerId as PlayerId });
+        await settle(10);
+      }
+      expect(again.ended.value).toBe(false);
+    });
+
     it('lets a connection succeed on its third attempt', async () => {
       const network = createFakeNetwork();
       const host = await openHost(network);
@@ -875,6 +917,7 @@ describe('host seats and presence', () => {
       host.getState().endQuestion();
       await settle(3_000);
 
+      expect(messagesOf(bob, 'seatReplaced')).toHaveLength(1);
       const secrets = seats.map((seat) => seat.secret);
       const owners = [ann, bob, cy];
       for (const client of everyone) {
@@ -887,7 +930,9 @@ describe('host seats and presence', () => {
           expect(leaked).toEqual([secrets[ownIndex]]);
         }
       }
-      expect(JSON.stringify(host.getState().room)).not.toContain(secrets[0]);
+      for (const secret of secrets) {
+        expect(JSON.stringify(host.getState().room)).not.toContain(secret);
+      }
       expect(messagesOf(gone, 'rejoinRejected')).toHaveLength(1);
     });
   });
