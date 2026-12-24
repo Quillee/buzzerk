@@ -295,6 +295,8 @@ describe('HostScreen', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'Remove Bob' }));
+    expect(store.getState().removePlayer).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, remove Bob' }));
 
     expect(store.getState().removePlayer).toHaveBeenCalledWith('b');
   });

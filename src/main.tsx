@@ -5,6 +5,7 @@ import './styles/index.css';
 import { createBrowserHistory, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createBrowserRecovery } from './app/browserRecovery';
 import { createAppRouter } from './app/createAppRouter';
 import { readPeerConfig } from './transport/peerConfig';
 import { createPeerTransport } from './transport/peerTransport';
@@ -12,7 +13,7 @@ import { createPeerTransport } from './transport/peerTransport';
 const transport = createPeerTransport(readPeerConfig(import.meta.env));
 
 const router = createAppRouter({
-  context: { transport },
+  context: { transport, recovery: createBrowserRecovery() },
   history: createBrowserHistory(),
   basepath: import.meta.env.BASE_URL,
 });

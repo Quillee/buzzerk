@@ -1,4 +1,5 @@
 import type { Player, PlayerId } from '../domain/types';
+import { RemovePlayerControl } from './RemovePlayerControl';
 
 type PlayerListProps = {
   readonly players: readonly Player[];
@@ -22,16 +23,12 @@ export function PlayerList({ players, highlightId, onRemove }: PlayerListProps) 
             </span>
             {away ? <span className="player-list__presence">away</span> : null}
             {away && onRemove !== undefined ? (
-              <button
-                type="button"
-                className="button player-list__remove"
-                aria-label={`Remove ${player.name}`}
-                onClick={() => {
+              <RemovePlayerControl
+                name={player.name}
+                onConfirm={() => {
                   onRemove(player.id);
                 }}
-              >
-                Remove
-              </button>
+              />
             ) : null}
           </li>
         );

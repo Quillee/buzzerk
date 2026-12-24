@@ -70,6 +70,8 @@ function Scores({ room, onRemove }: ScoresProps) {
       label={room.phase === 'over' ? 'Final standings' : 'Standings'}
       entries={entries}
       barred={barsInForce(room)}
+      players={room.players}
+      onRemove={room.phase === 'over' ? undefined : onRemove}
     />
   );
 }

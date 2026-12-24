@@ -43,17 +43,51 @@ describe('PlayerList', () => {
   });
 
   it('offers Remove for away players only when a remove action is given', () => {
-    const onRemove = vi.fn();
     render(
-      <PlayerList players={[player('a', 'Alice'), awayPlayer('b', 'Bob')]} onRemove={onRemove} />,
+      <PlayerList players={[player('a', 'Alice'), awayPlayer('b', 'Bob')]} onRemove={vi.fn()} />,
     );
 
     const removes = screen.getAllByRole('button', { name: /Remove/ });
     expect(removes).toHaveLength(1);
     expect(removes[0]).toHaveAccessibleName('Remove Bob');
-    fireEvent.click(removes[0] as HTMLElement);
+  });
 
-    expect(onRemove).toHaveBeenCalledWith('b');
+  it('asks before removing and removes only after the yes', () => {
+    const onRemove = vi.fn();
+    render(<PlayerList players={[awayPlayer('b', 'Bob', 4)]} onRemove={onRemove} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }));
+
+    expect(onRemove).not.toHaveBeenCalled();
+    const question = screen.getByRole('group', { name: 'Remove Bob?' });
+    expect(question).toHaveTextContent('Remove Bob? This deletes their score.');
+    expect(screen.queryByRole('button', { name: 'Remove Bob' })).not.toBeInTheDocument();
+    fireEvent.click(within(question).getByRole('button', { name: 'Yes, remove Bob' }));
+    expect(onRemove).toHaveBeenCalledExactlyOnceWith('b');
+  });
+
+  it('does nothing on cancel and brings the Remove button back with focus', () => {
+    const onRemove = vi.fn();
+    render(<PlayerList players={[awayPlayer('b', 'Bob')]} onRemove={onRemove} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }));
+    expect(screen.getByRole('button', { name: 'Cancel removing Bob' })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel removing Bob' }));
+
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Bob' })).toHaveFocus();
+  });
+
+  it('closes the question on Escape without removing', () => {
+    const onRemove = vi.fn();
+    render(<PlayerList players={[awayPlayer('b', 'Bob')]} onRemove={onRemove} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }));
+
+    fireEvent.keyDown(screen.getByRole('group', { name: 'Remove Bob?' }), { key: 'Escape' });
+
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Remove Bob' })).toBeInTheDocument();
   });
 
   it('shows no Remove button without a remove action', () => {

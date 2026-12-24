@@ -13,13 +13,36 @@ type ReconnectingScreenProps = {
   readonly onLeave: () => void;
 };
 
-export function ReconnectingScreen({
+export function ReconnectingScreen(props: ReconnectingScreenProps) {
+  const copy = reconnectCopy(props.reason);
+  return (
+    <main className="screen screen--gone">
+      <ScreenHeading page={copy.heading} className="display">
+        {copy.heading}
+      </ScreenHeading>
+      <ReconnectingDetails {...props} />
+    </main>
+  );
+}
+
+// For a player who has a last known screen: the notice sits above it instead of replacing it.
+export function ReconnectingNotice(props: ReconnectingScreenProps) {
+  const copy = reconnectCopy(props.reason);
+  return (
+    <section className="reconnect-notice" aria-label="Connection">
+      <ReconnectingDetails {...props} title={copy.heading} />
+    </section>
+  );
+}
+
+function ReconnectingDetails({
+  title,
   reason,
   graceEndsAt,
   now,
   onRetry,
   onLeave,
-}: ReconnectingScreenProps) {
+}: ReconnectingScreenProps & { readonly title?: string }) {
   const [, setTick] = useState(0);
   const isCounting = graceEndsAt !== null;
 
@@ -38,11 +61,9 @@ export function ReconnectingScreen({
     graceEndsAt === null ? null : Math.max(0, Math.ceil((graceEndsAt - now()) / COUNTDOWN_TICK_MS));
 
   return (
-    <main className="screen screen--gone">
-      <ScreenHeading page={copy.heading} className="display">
-        {copy.heading}
-      </ScreenHeading>
+    <>
       <div aria-live="polite" aria-atomic="true">
+        {title === undefined ? null : <p className="reconnect-notice__title">{title}</p>}
         <p className="status-text">{copy.message}</p>
       </div>
       {secondsLeft === null ? null : (
@@ -56,7 +77,7 @@ export function ReconnectingScreen({
       <button type="button" className="button" onClick={onLeave}>
         Leave
       </button>
-    </main>
+    </>
   );
 }
 

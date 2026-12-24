@@ -1,16 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { rankStandings } from '../domain/ranking';
-import type { Barred, PlayerId, Standing } from '../domain/types';
+import type { Barred, Player, PlayerId, Standing } from '../domain/types';
 import { pointsUnit } from './pointsText';
+import { RemovePlayerControl } from './RemovePlayerControl';
 
 type StandingsProps = {
   readonly label: string;
   readonly entries: readonly Standing[];
   readonly ownId?: PlayerId | null;
   readonly barred?: readonly Barred[];
+  // Where a player is away, the row says so; the host may also remove them.
+  readonly players?: readonly Player[];
+  readonly onRemove?: ((playerId: PlayerId) => void) | undefined;
 };
 
-export function Standings({ label, entries, ownId, barred = [] }: StandingsProps) {
+export function Standings({
+  label,
+  entries,
+  ownId,
+  barred = [],
+  players = [],
+  onRemove,
+}: StandingsProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [isCutOff, setIsCutOff] = useState(false);
 
@@ -38,11 +49,9 @@ export function Standings({ label, entries, ownId, barred = [] }: StandingsProps
       {rankStandings(entries).map(({ playerId, name, score, rank }) => {
         const isOwn = playerId === ownId;
         const bar = barred.find((candidate) => candidate.playerId === playerId);
+        const away = players.some((entry) => entry.id === playerId && entry.presence === 'away');
         return (
-          <li
-            key={playerId}
-            className={isOwn ? 'standings__row standings__row--own' : 'standings__row'}
-          >
+          <li key={playerId} className={rowClassName(isOwn, away)}>
             <span className="standings__rank">{rank}</span>
             <span className="standings__who">
               <span className="standings__name">{name}</span>
@@ -52,7 +61,16 @@ export function Standings({ label, entries, ownId, barred = [] }: StandingsProps
                   {barText(bar.reason)}
                 </span>
               ) : null}
+              {away ? <span className="standings__mark standings__mark--away">away</span> : null}
             </span>
+            {away && onRemove !== undefined ? (
+              <RemovePlayerControl
+                name={name}
+                onConfirm={() => {
+                  onRemove(playerId);
+                }}
+              />
+            ) : null}
             <span className="standings__score">
               {score}
               <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
@@ -62,6 +80,12 @@ export function Standings({ label, entries, ownId, barred = [] }: StandingsProps
       })}
     </ol>
   );
+}
+
+function rowClassName(isOwn: boolean, away: boolean): string {
+  return ['standings__row', isOwn ? 'standings__row--own' : '', away ? 'standings__row--away' : '']
+    .filter((name) => name !== '')
+    .join(' ');
 }
 
 function barText(reason: Barred['reason']): string {

@@ -2,7 +2,14 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BuzzerScreen } from './BuzzerScreen';
-import { armedRoom, createFakePlayerStore, idleRoom, lockedRoom, player } from './fakeStores';
+import {
+  armedRoom,
+  awayPlayer,
+  createFakePlayerStore,
+  idleRoom,
+  lockedRoom,
+  player,
+} from './fakeStores';
 
 const alice = player('a', 'Alice');
 const bob = player('b', 'Bob');
@@ -364,5 +371,18 @@ describe('BuzzerScreen', () => {
 
     expect(other).toHaveFocus();
     other.remove();
+  });
+});
+
+describe('BuzzerScreen between questions', () => {
+  it('shows who is away in the standings but offers no remove control', () => {
+    renderBuzzer({
+      status: 'connected',
+      playerId: alice.id,
+      room: { ...idleRoom([alice, awayPlayer('b', 'Bob')]), started: true, opening: 1 },
+    });
+
+    expect(within(screen.getByRole('list', { name: 'Standings' })).getByText('away')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
   });
 });

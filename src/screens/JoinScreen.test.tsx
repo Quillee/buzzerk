@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { JoinScreen } from './JoinScreen';
 import { createFakePlayerStore } from './fakeStores';
 
@@ -211,5 +211,53 @@ describe('JoinScreen', () => {
         expect(input).not.toHaveAttribute('aria-describedby');
       }
     }
+  });
+
+  describe('saved seats', () => {
+    const offer = { code: 'WXYZ', playerId: 'p1', name: 'Ann', savedAt: 1 } as const;
+
+    function renderOffers(initialCode?: string) {
+      const store = createFakePlayerStore();
+      const offersFor = vi.fn((code: string) => (code === 'WXYZ' ? [offer] : []));
+      store.setState({ offersFor: offersFor as never });
+      render(<JoinScreen store={store} initialCode={initialCode} />);
+      return { store, offersFor };
+    }
+
+    it('offers a saved seat for the room code beside the form, without claiming it', () => {
+      const { store } = renderOffers('WXYZ');
+
+      expect(screen.getByRole('button', { name: 'Rejoin as Ann?' })).toBeVisible();
+      expect(joinButton()).toBeVisible();
+      expect(store.getState().claimSeat).not.toHaveBeenCalled();
+    });
+
+    it('claims the seat only when the button is pressed', async () => {
+      const user = userEvent.setup();
+      const { store } = renderOffers('WXYZ');
+
+      await user.click(screen.getByRole('button', { name: 'Rejoin as Ann?' }));
+
+      expect(store.getState().claimSeat).toHaveBeenCalledExactlyOnceWith('WXYZ', 'p1');
+    });
+
+    it('offers nothing for another code and follows what is typed', async () => {
+      const user = userEvent.setup();
+      renderOffers('ABCD');
+      expect(screen.queryByRole('button', { name: /Rejoin as/ })).not.toBeInTheDocument();
+
+      await user.clear(codeInput());
+      await user.type(codeInput(), 'wxyz');
+
+      expect(screen.getByRole('button', { name: 'Rejoin as Ann?' })).toBeVisible();
+    });
+
+    it('hides the offers while a join is under way', () => {
+      const store = createFakePlayerStore({ status: 'connecting' });
+      store.setState({ offersFor: (() => [offer]) as never });
+      render(<JoinScreen store={store} initialCode="WXYZ" />);
+
+      expect(screen.queryByRole('button', { name: /Rejoin as/ })).not.toBeInTheDocument();
+    });
   });
 });

@@ -5,7 +5,7 @@ import { BuzzerScreen } from './BuzzerScreen';
 import { GameOverScreen } from './GameOverScreen';
 import { HostGoneScreen } from './HostGoneScreen';
 import { JoinScreen } from './JoinScreen';
-import { ReconnectingScreen } from './ReconnectingScreen';
+import { ReconnectingNotice, ReconnectingScreen } from './ReconnectingScreen';
 import { RoomClosedScreen } from './RoomClosedScreen';
 import { SeatLostScreen } from './SeatLostScreen';
 
@@ -53,16 +53,26 @@ export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
       );
     case 'hostGone':
       return <HostGoneScreen finalStandings={finalStandings} playerId={playerId} onLeave={close} />;
-    case 'reconnecting':
+    case 'reconnecting': {
+      const notice = {
+        reason: reasonIn(reason, RECONNECT_REASONS),
+        graceEndsAt,
+        now: systemClock,
+        onRetry: retry,
+        onLeave: leave,
+      };
+      if (room === null) return <ReconnectingScreen {...notice} />;
       return (
-        <ReconnectingScreen
-          reason={reasonIn(reason, RECONNECT_REASONS)}
-          graceEndsAt={graceEndsAt}
-          now={systemClock}
-          onRetry={retry}
-          onLeave={leave}
-        />
+        <>
+          <ReconnectingNotice {...notice} />
+          {finalStandings === null ? (
+            <BuzzerScreen store={store} offline />
+          ) : (
+            <GameOverScreen standings={finalStandings} playerId={playerId} />
+          )}
+        </>
       );
+    }
     case 'seatLost':
       return <SeatLostScreen reason={reasonIn(reason, SEAT_LOST_REASONS)} onLeave={leave} />;
     case 'roomClosed':
@@ -72,7 +82,7 @@ export function PlayerScreen({ store, initialCode }: PlayerScreenProps) {
           finalStandings={finalStandings}
           playerId={playerId}
           onRetry={retry}
-          onLeave={close}
+          onLeave={leave}
         />
       );
     default: {

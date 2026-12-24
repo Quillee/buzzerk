@@ -179,7 +179,9 @@ test.describe('round', () => {
     await expect(playerRow(host, 'Ben').getByRole('button')).toHaveCount(0);
   });
 
-  test('the host navigating away shows players Host disconnected', async ({ browser }) => {
+  test('the host navigating away shows players Host is away with a countdown', async ({
+    browser,
+  }) => {
     const { host, code } = await hostRoom(browser);
     const ada = await openPage(browser, PHONE);
     await joinFromLanding(ada, code, 'Ada');
@@ -190,8 +192,15 @@ test.describe('round', () => {
 
     await host.goto('./');
 
-    await expect(ada.getByRole('heading', { name: 'Host disconnected' })).toBeVisible();
-    await expect(ben.getByRole('heading', { name: 'Host disconnected' })).toBeVisible();
+    for (const player of [ada, ben]) {
+      const notice = player.getByRole('region', { name: 'Connection' });
+      await expect(notice).toContainText('Host is away', { timeout: 20_000 });
+      await expect(notice).toContainText('seconds left');
+      await expect(player.getByRole('button', { name: 'Buzz' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+    }
   });
 
   test('pressing Space on the focused Buzz button wins the armed round', async ({ browser }) => {

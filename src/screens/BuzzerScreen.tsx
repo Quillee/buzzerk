@@ -11,16 +11,18 @@ import { useBuzzPress } from './useBuzzPress';
 
 type BuzzerScreenProps = {
   readonly store: PlayerStore;
+  // The last known screen under a reconnecting notice: nothing here can be pressed.
+  readonly offline?: boolean;
 };
 
-export function BuzzerScreen({ store }: BuzzerScreenProps) {
+export function BuzzerScreen({ store, offline = false }: BuzzerScreenProps) {
   const room = useStore(store, (state) => state.room);
   const playerId = useStore(store, (state) => state.playerId);
   const pressedOpening = useStore(store, (state) => state.pressedOpening);
   const buzz = useStore(store, (state) => state.buzz);
   const view = deriveBuzzerView(room, playerId, pressedOpening);
   // Taps stay live until the host confirms one, because it may have dropped the first.
-  const canBuzz = view.kind === 'armed' && !view.isConfirmed;
+  const canBuzz = !offline && view.kind === 'armed' && !view.isConfirmed;
   const ownScore = room?.started
     ? room.players.find((player) => player.id === playerId)?.score
     : undefined;
@@ -46,11 +48,11 @@ export function BuzzerScreen({ store }: BuzzerScreenProps) {
           Buzzer
         </ScreenHeading>
         <div className="buzzer-status" aria-live="assertive">
-          <BuzzerStatus view={view} />
+          {offline && view.kind === 'armed' ? null : <BuzzerStatus view={view} />}
         </div>
         <button
           type="button"
-          className={buzzerClassName(view)}
+          className={offline ? 'buzzer buzzer--waiting' : buzzerClassName(view)}
           ref={buttonRef}
           aria-disabled={!canBuzz}
           {...press}
@@ -68,6 +70,7 @@ export function BuzzerScreen({ store }: BuzzerScreenProps) {
             label="Standings"
             entries={toStandings(room?.players ?? [])}
             ownId={playerId}
+            players={room?.players ?? []}
           />
         ) : null}
       </main>

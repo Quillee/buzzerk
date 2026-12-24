@@ -1,8 +1,8 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toStandings } from '../domain/ranking';
 import type { Barred, PlayerId } from '../domain/types';
-import { player } from './fakeStores';
+import { awayPlayer, player } from './fakeStores';
 import { Standings } from './Standings';
 
 const ann = player('a', 'Ann', 1);
@@ -85,6 +85,46 @@ describe('Standings', () => {
     expect(lockedOut).toHaveClass('standings__mark standings__mark--barred', { exact: true });
     expect(rowOf('Cid')).toContainElement(screen.getByText('Sitting out'));
     expect(rowOf('Bob')).toHaveTextContent(/^1Bob3 points$/);
+  });
+
+  describe('presence', () => {
+    const people = [ann, awayPlayer('b', 'Bob', 3), cid];
+
+    it('marks an away player with the word away and dims the row', () => {
+      render(<Standings label="Standings" entries={toStandings(people)} players={people} />);
+
+      expect(rowOf('Bob')).toHaveTextContent('away');
+      expect(rowOf('Bob')).toHaveClass('standings__row--away');
+      expect(rowOf('Cid')).not.toHaveTextContent('away');
+      expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
+    });
+
+    it('marks nobody without the players', () => {
+      render(<Standings label="Standings" entries={toStandings(people)} />);
+
+      expect(list()).not.toHaveTextContent('away');
+    });
+
+    it('offers Remove on away rows only, and asks before removing', () => {
+      const onRemove = vi.fn();
+      render(
+        <Standings
+          label="Standings"
+          entries={toStandings(people)}
+          players={people}
+          onRemove={onRemove}
+        />,
+      );
+
+      expect(screen.getAllByRole('button', { name: /Remove/ })).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }));
+      expect(onRemove).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel removing Bob' }));
+      expect(onRemove).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Bob' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, remove Bob' }));
+      expect(onRemove).toHaveBeenCalledExactlyOnceWith('b');
+    });
   });
 
   it('renders a hostile name as text', () => {

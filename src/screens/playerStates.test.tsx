@@ -296,7 +296,8 @@ describe('game over', () => {
     expect(within(rows()[0] as HTMLElement).getByText('You')).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(600));
     fireEvent.click(screen.getByRole('button', { name: 'Join another room' }));
-    expect(store.getState().close).toHaveBeenCalledTimes(1);
+    const leaves = status === 'roomClosed' ? store.getState().leave : store.getState().close;
+    expect(leaves).toHaveBeenCalledTimes(1);
   });
 
   it.each([

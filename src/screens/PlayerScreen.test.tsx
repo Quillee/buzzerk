@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { PlayerScreen } from './PlayerScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
-import { createFakePlayerStore, idleRoom, player } from './fakeStores';
+import { armedRoom, createFakePlayerStore, idleRoom, player } from './fakeStores';
 
 describe('PlayerScreen', () => {
   it('shows the join form while idle', () => {
@@ -130,5 +130,82 @@ describe('PlayerScreen', () => {
 
     expect(screen.getByRole('heading', { name: 'Playing in another tab' })).toBeInTheDocument();
     expect(screen.queryByText('Host disconnected')).not.toBeInTheDocument();
+  });
+
+  describe('while reconnecting', () => {
+    const alice = player('a', 'Alice', 3);
+
+    it('keeps the last screen under the notice with the buzzer off', () => {
+      const store = createFakePlayerStore({
+        status: 'reconnecting',
+        reason: 'hostAway',
+        graceEndsAt: Date.now() + 60_000,
+        playerId: alice.id,
+        room: armedRoom([alice]),
+      });
+      render(<PlayerScreen store={store} />);
+
+      expect(screen.getByText('Host is away')).toBeVisible();
+      expect(screen.getByText('The room is waiting for the host to come back.')).toBeVisible();
+      const buzz = screen.getByRole('button', { name: 'Buzz' });
+      expect(buzz).toHaveAttribute('aria-disabled', 'true');
+      expect(buzz).toHaveClass('buzzer--waiting');
+      expect(screen.queryByText('Buzzer is open')).not.toBeInTheDocument();
+      expect(screen.getByText('Your score: 3')).toBeVisible();
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    });
+
+    it('does not buzz when the disabled buzzer is pressed', async () => {
+      const user = userEvent.setup();
+      const store = createFakePlayerStore({
+        status: 'reconnecting',
+        playerId: alice.id,
+        room: armedRoom([alice]),
+      });
+      render(<PlayerScreen store={store} />);
+
+      await user.click(screen.getByRole('button', { name: 'Buzz' }));
+
+      expect(store.getState().buzz).not.toHaveBeenCalled();
+    });
+
+    it('announces the notice in a live region and offers Try again and Leave', async () => {
+      const user = userEvent.setup();
+      const store = createFakePlayerStore({
+        status: 'reconnecting',
+        playerId: alice.id,
+        room: idleRoom([alice]),
+      });
+      render(<PlayerScreen store={store} />);
+
+      const notice = screen.getByRole('region', { name: 'Connection' });
+      expect(notice.querySelector('[aria-live="polite"]')).toHaveTextContent('Reconnecting');
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await user.click(screen.getByRole('button', { name: 'Leave' }));
+
+      expect(store.getState().retry).toHaveBeenCalledTimes(1);
+      expect(store.getState().leave).toHaveBeenCalledTimes(1);
+      expect(store.getState().close).not.toHaveBeenCalled();
+    });
+
+    it('shows only the notice when there is no last screen', () => {
+      const store = createFakePlayerStore({ status: 'reconnecting', reason: 'reconnecting' });
+      render(<PlayerScreen store={store} />);
+
+      expect(screen.getByRole('heading', { level: 1, name: 'Reconnecting' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Buzz' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('forgets the saved seat from Join another room on a closed room', async () => {
+    const user = userEvent.setup();
+    const store = createFakePlayerStore({ status: 'roomClosed', reason: 'hostClosed' });
+    render(<PlayerScreen store={store} />);
+
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await user.click(screen.getByRole('button', { name: 'Join another room' }));
+
+    expect(store.getState().leave).toHaveBeenCalledTimes(1);
+    expect(store.getState().close).not.toHaveBeenCalled();
   });
 });

@@ -19,8 +19,9 @@ export const Route = createFileRoute('/join')({
 });
 
 function JoinRoute() {
-  const { transport } = Route.useRouteContext();
+  const { transport, recovery } = Route.useRouteContext();
   const { code } = Route.useSearch();
-  const store = usePlayerSession(transport);
+  const store = usePlayerSession(transport, recovery);
+  if (store === null) return null;
   return <PlayerScreen store={store} initialCode={code} />;
 }

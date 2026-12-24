@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { useStore } from 'zustand';
 import { parseRoomCode } from '../domain/roomCode';
 import type { TransportError } from '../domain/transport';
@@ -6,6 +6,7 @@ import { MAX_NAME_LENGTH, type JoinError } from '../domain/types';
 import type { PlayerStore } from '../session/playerStore';
 import { joinFailureText } from './errorText';
 import { ScreenHeading } from './ScreenHeading';
+import { SeatOffers } from './SeatOffers';
 
 const CODE_FORMAT_TEXT = 'Enter the 4 character code shown on the host screen';
 
@@ -27,9 +28,17 @@ export function JoinScreen({ store, initialCode = '' }: JoinScreenProps) {
   const error = useStore(store, (state) => state.error);
   const joinError = useStore(store, (state) => state.joinError);
   const join = useStore(store, (state) => state.join);
+  const offersFor = useStore(store, (state) => state.offersFor);
+  const claimSeat = useStore(store, (state) => state.claimSeat);
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState('');
   const [localError, setLocalError] = useState<'codeFormat' | 'invalidName' | null>(null);
+  const typedCode = parseRoomCode(code);
+  const offerCode = typedCode.success ? typedCode.data : null;
+  const offers = useMemo(
+    () => (offerCode === null || status === 'connecting' ? [] : offersFor(offerCode)),
+    [offerCode, offersFor, status],
+  );
   const codeId = useId();
   const nameId = useId();
   const errorId = useId();
@@ -103,6 +112,9 @@ export function JoinScreen({ store, initialCode = '' }: JoinScreenProps) {
           {connecting ? 'Joining…' : 'Join room'}
         </button>
       </form>
+      {offerCode === null ? null : (
+        <SeatOffers code={offerCode} offers={offers} claimSeat={claimSeat} />
+      )}
     </main>
   );
 }

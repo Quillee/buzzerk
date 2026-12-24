@@ -6,6 +6,7 @@ import {
   createFakeHostStore,
   idleRoom,
   lockedRoom,
+  awayPlayer,
   overRoom,
   player,
 } from './fakeStores';
@@ -521,5 +522,47 @@ describe('announcements', () => {
       expect(liveRegion(container)).toBe(region);
     }
     observer.disconnect();
+  });
+});
+
+describe('away players during a game', () => {
+  const away = [ada, awayPlayer('b', 'Ben', 1), cat];
+
+  it('marks an away player in the standings and removes them after a confirmation', () => {
+    const { actions } = renderHost(between({}, away));
+    const standings = screen.getByRole('list', { name: 'Standings' });
+
+    expect(within(standings).getByText('away')).toBeVisible();
+    press(button('Remove Ben'));
+    expect(actions.removePlayer).not.toHaveBeenCalled();
+    press(button('Yes, remove Ben'));
+
+    expect(actions.removePlayer).toHaveBeenCalledExactlyOnceWith('b');
+  });
+
+  it('does nothing when the question is cancelled', () => {
+    const { actions } = renderHost(between({}, away));
+
+    press(button('Remove Ben'));
+    press(button('Cancel removing Ben'));
+
+    expect(actions.removePlayer).not.toHaveBeenCalled();
+    expect(button('Remove Ben')).toBeVisible();
+  });
+
+  it('marks and offers removal while a question is open', () => {
+    renderHost(armedRoom(away));
+
+    expect(screen.getByText('away')).toBeVisible();
+    expect(button('Remove Ben')).toBeVisible();
+  });
+
+  it('keeps the question open when a player joins', () => {
+    const { show } = renderHost(between({}, away));
+    press(button('Remove Ben'));
+
+    show(between({}, [...away, player('d', 'Dee')]));
+
+    expect(button('Yes, remove Ben')).toBeVisible();
   });
 });
