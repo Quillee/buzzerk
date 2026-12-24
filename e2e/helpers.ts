@@ -6,6 +6,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { press } from './game';
 
 // The armed buzzer breathes forever, and Playwright never sees it as stable enough to tap.
 // Reduced motion removes that animation; the screens spec covers the animation itself.
@@ -75,4 +76,37 @@ export function playerRow(page: Page, name: string): Locator {
 
 export function buzzButton(page: Page): Locator {
   return page.getByRole('button', { name: 'Buzz' });
+}
+
+// A refresh, a reconnect or a restored room takes seconds (heartbeat and retry timing), so every
+// recovery wait gets this limit instead of the 5 second default.
+export const RECOVERY_TIMEOUT_MS = 20_000;
+
+export function roomCodeText(host: Page): Locator {
+  return host.getByRole('img', { name: /^Room code/ });
+}
+
+export function connectionNotice(page: Page): Locator {
+  return page.getByRole('region', { name: 'Connection' });
+}
+
+export function standingsRow(page: Page, name: string): Locator {
+  return page
+    .getByRole('list', { name: 'Standings' })
+    .getByRole('listitem')
+    .filter({ hasText: name });
+}
+
+export async function awaitBuzzable(player: Page): Promise<void> {
+  await expect(buzzButton(player)).toBeEnabled({ timeout: RECOVERY_TIMEOUT_MS });
+}
+
+// Arm, let the named player buzz first, and judge it correct: that player ends with one point.
+export async function scoreOnePoint(host: Page, player: Page): Promise<void> {
+  await press(host, 'Arm buzzer');
+  await awaitBuzzable(player);
+  await buzzButton(player).tap();
+  await expect(player.getByText("You're up!")).toBeVisible();
+  await press(host, 'Correct');
+  await expect(player.getByText('Your score: 1')).toBeVisible();
 }
