@@ -135,6 +135,32 @@ describe('room settings', () => {
   });
 });
 
+describe('points of the last judgment', () => {
+  const judgmentOf = (verdict: string, points: unknown) => ({
+    ...lockedState,
+    lastJudgment: { playerId: 'p1', verdict, points },
+  });
+
+  it.each([1, 2, 3])('accepts a correct judgment worth %i', (points) => {
+    expect(parseRoomState(judgmentOf('correct', points)).success).toBe(true);
+  });
+
+  it.each([0, 4, 5, 10, 2 ** 40])('refuses a correct judgment worth %s', (points) => {
+    expect(parseRoomState(judgmentOf('correct', points))).toEqual(invalid);
+    expect(parseHostMessage({ type: 'snapshot', state: judgmentOf('correct', points) })).toEqual(
+      invalid,
+    );
+  });
+
+  it('accepts an incorrect judgment worth nothing', () => {
+    expect(parseRoomState(judgmentOf('incorrect', 0)).success).toBe(true);
+  });
+
+  it.each([1, 2, 3, 4, 100])('refuses an incorrect judgment worth %s', (points) => {
+    expect(parseRoomState(judgmentOf('incorrect', points))).toEqual(invalid);
+  });
+});
+
 describe('parsePlayerMessage', () => {
   it('parses each valid variant', () => {
     expect(parsePlayerMessage({ type: 'join', name: 'Ada' })).toEqual({

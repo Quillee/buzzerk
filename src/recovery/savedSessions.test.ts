@@ -315,7 +315,7 @@ describe('host room save', () => {
       const { host } = setup();
       const state = idleAfter({ playerId: adaId, verdict: 'correct', points: 4 });
       host.save({ ...hostInput, state });
-      expect(host.load(code)).toEqual(err('invalidRoom'));
+      expect(host.load(code)).toEqual(err('corrupt'));
     });
 
     describe('a room saved before settings existed', () => {

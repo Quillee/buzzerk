@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { checkRestorableRoom } from '../recovery/restorableRoom';
 import { parseRoomState } from './protocol';
 import { createRoom, reduceRoom } from './reducer';
 import {
@@ -91,6 +92,16 @@ function check(holds: boolean, problem: string): void {
   if (!holds) throw new Error(problem);
 }
 
+// The walk reuses ids; the app never does, so a returning id with a stale standing cannot happen.
+function reusesFinishedSeat(room: RoomState): boolean {
+  if (room.phase !== 'over') return false;
+  return room.standings.some((standing) =>
+    room.players.some(
+      (player) => player.id === standing.playerId && player.score !== standing.score,
+    ),
+  );
+}
+
 function expectEditStep(
   before: RoomState,
   event: Extract<RoomEvent, { type: 'scoreEdited' }>,
@@ -173,6 +184,10 @@ function expectSoundStep(before: RoomState, event: RoomEvent, after: RoomState):
     expect(undone).toStrictEqual({ ...before, opening: after.opening });
   }
 
+  check(
+    reusesFinishedSeat(after) || checkRestorableRoom(after).success,
+    `${event.type} reached a state a save would refuse`,
+  );
   expect(parseRoomState(JSON.parse(JSON.stringify(after)))).toStrictEqual({
     success: true,
     data: after,

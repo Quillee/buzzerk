@@ -1,19 +1,35 @@
 import { err, ok, type Result } from '../domain/result';
-import { MULTIPLIERS, POINTS_PER_CORRECT, type PlayerId, type RoomState } from '../domain/types';
+import { isPointsFor } from '../domain/judgment';
+import type { Barred, PlayerId, RoomState } from '../domain/types';
 
 export type RoomCheckError = 'invalidRoom';
 
 const invalid = err<RoomCheckError>('invalidRoom');
 
-function isPointsFor(verdict: 'correct' | 'incorrect', points: number): boolean {
-  if (verdict === 'incorrect') return points === 0;
-  return MULTIPLIERS.some((multiplier) => multiplier * POINTS_PER_CORRECT === points);
+const hasIncorrectBar = (bar: Barred): boolean => bar.reason === 'incorrect';
+
+// Under the second rule a wrong answer ends the question, so the buzzer never re-opens with it.
+function obeysEndingRule(room: RoomState): boolean {
+  if (room.settings.rebuzzRule !== 'wrongEndsQuestion') return true;
+  const wrongBars = room.barred.filter(hasIncorrectBar);
+  const questionOpen = room.phase === 'armed' || room.phase === 'locked' || isInterrupted(room);
+  if (questionOpen) return wrongBars.length === 0 && room.lastJudgment === null;
+
+  const [bar] = wrongBars;
+  const judgment = room.lastJudgment;
+  const wrongJudgment = judgment?.verdict === 'incorrect' ? judgment : null;
+  if (bar === undefined) return wrongJudgment === null;
+  return wrongBars.length === 1 && wrongJudgment?.playerId === bar.playerId;
 }
+
+const isInterrupted = (room: RoomState): boolean => room.phase === 'idle' && room.interrupted;
 
 // The parser accepts shapes the rules cannot produce; a saved room must also obey the rules.
 export function checkRestorableRoom(room: RoomState): Result<void, RoomCheckError> {
   const barred = new Set<PlayerId>(room.barred.map((bar) => bar.playerId));
   const scoreOf = new Map(room.players.map((player) => [player.id, player.score]));
+
+  if (!obeysEndingRule(room)) return invalid;
 
   const judgment = room.lastJudgment;
   if (judgment !== null) {

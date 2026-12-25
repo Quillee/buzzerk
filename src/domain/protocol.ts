@@ -1,3 +1,4 @@
+import { isPointsFor } from './judgment';
 import { err, ok, type Result } from './result';
 import { parseRoomCode } from './roomCode';
 import { isToken } from './tokens';
@@ -110,7 +111,7 @@ function parseBarred(raw: unknown): Parsed<Barred> {
 function parseLastJudgment(raw: unknown): Parsed<Judgment | null> {
   if (raw === null) return ok(null);
   if (!isRecord(raw) || !isString(raw.playerId) || !isVerdict(raw.verdict)) return invalid;
-  if (!isCount(raw.points)) return invalid;
+  if (!isCount(raw.points) || !isPointsFor(raw.verdict, raw.points)) return invalid;
   return ok({
     playerId: raw.playerId as PlayerId,
     verdict: raw.verdict,
