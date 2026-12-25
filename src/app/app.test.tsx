@@ -45,6 +45,11 @@ async function readRoomCode(app: RenderedApp): Promise<RoomCode> {
   return (code.textContent ?? '') as RoomCode;
 }
 
+async function openRoomFromForm(app: RenderedApp): Promise<void> {
+  const open = await within(app.container).findByRole('button', { name: 'Open room' });
+  await userEvent.click(open);
+}
+
 async function joinAs(app: RenderedApp, name: string): Promise<void> {
   const user = userEvent.setup();
   const view = within(app.container);
@@ -95,7 +100,34 @@ describe('routing', () => {
     await waitFor(() => {
       expect(app.router.state.location.pathname).toBe('/host');
     });
+    expect(
+      await within(app.container).findByRole('radiogroup', { name: 'When an answer is wrong' }),
+    ).toBeVisible();
+    await openRoomFromForm(app);
     expect(await within(app.container).findByRole('img', { name: /Room code/ })).toBeVisible();
+  });
+
+  it('opens a new room with the rule the host picked', async () => {
+    const network = createFakeNetwork();
+    const host = renderApp('/host', network.createTransport());
+    const user = userEvent.setup();
+    await user.click(
+      await within(host.container).findByRole('radio', {
+        name: 'Wrong answer ends the question',
+      }),
+    );
+    await user.click(within(host.container).getByRole('button', { name: 'Open room' }));
+    const code = await readRoomCode(host);
+
+    const playerStore = createPlayerStore({
+      transport: network.createTransport(),
+      clock: systemClock,
+    });
+    await playerStore.getState().join(code, 'Raw');
+
+    await waitFor(() => {
+      expect(playerStore.getState().room?.settings).toEqual({ rebuzzRule: 'wrongEndsQuestion' });
+    });
   });
 
   it('navigates from the landing page to the join screen', async () => {
@@ -175,6 +207,7 @@ describe('hosting', () => {
     const { transport, openRooms } = trackOpenRooms(createFakeNetwork().createTransport());
 
     const host = renderApp('/host', transport);
+    await openRoomFromForm(host);
     await readRoomCode(host);
 
     await waitFor(() => {
@@ -185,6 +218,7 @@ describe('hosting', () => {
   it('lets a player join the room the host shows', async () => {
     const network = createFakeNetwork();
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
     const code = await readRoomCode(host);
 
     const player = renderApp(`/join?code=${code}`, network.createTransport());
@@ -200,6 +234,7 @@ describe('hosting', () => {
     vi.mocked(generateRoomCode).mockReturnValueOnce(ABCD).mockReturnValueOnce(ABCD);
 
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
 
     expect(await readRoomCode(host)).not.toBe(ABCD);
   });
@@ -210,16 +245,18 @@ describe('hosting', () => {
     vi.mocked(generateRoomCode).mockReturnValue(ABCD);
 
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
 
     expect(
       await within(host.container).findByText('That room code is in use.'),
     ).toBeInTheDocument();
-    expect(generateRoomCode).toHaveBeenCalledTimes(5);
+    expect(generateRoomCode).toHaveBeenCalledTimes(4);
   });
 
   it('tells players the host disconnected when the host leaves', async () => {
     const network = createFakeNetwork();
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
     const code = await readRoomCode(host);
     const player = renderApp(`/join?code=${code}`, network.createTransport());
     await joinAs(player, 'Alice');
@@ -234,6 +271,7 @@ describe('hosting', () => {
   it('tells players the host is gone when the host page hides', async () => {
     const network = createFakeNetwork();
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
     const code = await readRoomCode(host);
     const playerStore = createPlayerStore({
       transport: network.createTransport(),
@@ -258,6 +296,7 @@ describe('restarting', () => {
     await network.createTransport().host(ABCD);
     vi.mocked(generateRoomCode).mockReturnValue(ABCD);
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
     const tryAgain = await within(host.container).findByRole('button', { name: 'Try again' });
 
     vi.mocked(generateRoomCode).mockReturnValue(WXYZ).mockReturnValueOnce(ABCD);
@@ -269,6 +308,7 @@ describe('restarting', () => {
   it('opens a new room after the page was hidden', async () => {
     const { transport, openRooms } = trackOpenRooms(createFakeNetwork().createTransport());
     const host = renderApp('/host', transport);
+    await openRoomFromForm(host);
     await readRoomCode(host);
 
     window.dispatchEvent(new Event('pagehide'));
@@ -276,6 +316,7 @@ describe('restarting', () => {
     await waitForHostButton();
     await userEvent.click(open);
 
+    await openRoomFromForm(host);
     await readRoomCode(host);
     await waitFor(() => {
       expect(openRooms.size).toBe(1);
@@ -305,6 +346,7 @@ describe('screen focus and titles', () => {
     const view = within(app.container);
 
     await userEvent.click(await view.findByRole('button', { name: 'Host a game' }));
+    await openRoomFromForm(app);
 
     const code = await readRoomCode(app);
     const heading = view.getByRole('heading', { level: 1, name: `Room ${code}` });
@@ -317,7 +359,7 @@ describe('screen focus and titles', () => {
   it('does not take focus when the host page is loaded directly', async () => {
     const app = renderApp('/host', createFakeNetwork().createTransport());
 
-    await readRoomCode(app);
+    await within(app.container).findByRole('radiogroup', { name: 'When an answer is wrong' });
 
     expect(document.body).toHaveFocus();
   });
@@ -385,6 +427,7 @@ describe('full round', () => {
   it('plays one round between a host and two players', async () => {
     const network = createFakeNetwork();
     const host = renderApp('/host', network.createTransport());
+    await openRoomFromForm(host);
     const code = await readRoomCode(host);
     const alice = renderApp(`/join?code=${code}`, network.createTransport());
     const bob = renderApp(`/join?code=${code}`, network.createTransport());

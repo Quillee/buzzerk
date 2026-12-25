@@ -200,6 +200,7 @@ test.describe('host game', () => {
     await host.clock.runFor(DOUBLE_CLICK_SETTLE_MS);
     await clickAgainAfter('Close room', 'Open a new room', 'No winner this time');
     await control(host, 'Open a new room').click();
+    await control(host, 'Open room').click();
     await expect(host.getByText('Lobby is open')).toBeVisible();
   });
 

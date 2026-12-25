@@ -3,6 +3,7 @@ import { buildJoinUrl } from '../app/joinUrl';
 import { useHostSession } from '../app/useHostSession';
 import { HostRecoveringScreen } from '../screens/HostRecoveringScreen';
 import { HostScreen } from '../screens/HostScreen';
+import { HostSettingsScreen } from '../screens/HostSettingsScreen';
 import { HostStartScreen } from '../screens/HostStartScreen';
 import { useDocumentTitle } from '../screens/ScreenHeading';
 
@@ -16,6 +17,8 @@ function HostRoute() {
   switch (session.kind) {
     case 'opening':
       return <OpeningRoom />;
+    case 'settingUp':
+      return <HostSettingsScreen onOpen={session.onOpen} />;
     case 'choosing':
       return (
         <HostStartScreen

@@ -252,6 +252,8 @@ test('a host and a player play a game with the keyboard only', async ({ browser 
   await host.goto('./');
   await tabTo(host, 'Host a game');
   await host.keyboard.press('Enter');
+  await tabTo(host, 'Open room');
+  await host.keyboard.press('Enter');
   const code = await roomCode(host);
 
   const ada = await (await openContext(browser, { viewport: WIDE })).newPage();

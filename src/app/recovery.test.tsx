@@ -191,6 +191,10 @@ async function readRoomCode(app: RenderedApp): Promise<RoomCode> {
   return (code.textContent ?? '') as RoomCode;
 }
 
+async function openFromForm(app: RenderedApp): Promise<void> {
+  await userEvent.click(await app.view.findByRole('button', { name: 'Open room' }));
+}
+
 async function joinAs(app: RenderedApp, name: string): Promise<void> {
   const user = userEvent.setup();
   await user.type(await app.view.findByLabelText('Your name'), name);
@@ -531,6 +535,7 @@ describe('a host page', () => {
   async function hostWithAlice(network: FakeNetwork, browser: Browser) {
     const hostRecovery = newTab(browser);
     const host = renderApp('/host', network.createTransport(), hostRecovery);
+    await openFromForm(host);
     expect(await readRoomCode(host)).toBe(ABCD);
     const alice = renderApp(`/join?code=${ABCD}`, network.createTransport(), newTab(browser));
     await joinAs(alice, 'Alice');
@@ -561,6 +566,7 @@ describe('a host page', () => {
     const browser = newBrowser();
     const { transport, stats } = track(network.createTransport());
     const host = renderApp('/host', transport, newTab(browser));
+    await openFromForm(host);
 
     await readRoomCode(host);
 
@@ -592,6 +598,7 @@ describe('a host page', () => {
     const { transport, stats } = track(network.createTransport());
     const hostRecovery = newTab(browser);
     const host = renderApp('/host', transport, hostRecovery);
+    await openFromForm(host);
     await readRoomCode(host);
     const player = createHostRoomSave({ store: browser.local, clock: browser.clock.read });
     await waitFor(() => {
@@ -613,6 +620,7 @@ describe('a host page', () => {
     const network = createFakeNetwork();
     const browser = newBrowser();
     const host = renderApp('/host', network.createTransport(), newTab(browser));
+    await openFromForm(host);
     await readRoomCode(host);
     const rooms = createHostRoomSave({ store: browser.local, clock: browser.clock.read });
     await waitFor(() => {
@@ -669,6 +677,7 @@ describe('a host page', () => {
 
     vi.mocked(generateRoomCode).mockReturnValue(WXYZ);
     await userEvent.click(startNew);
+    await openFromForm(tab);
 
     expect(await readRoomCode(tab)).toBe(WXYZ);
     await wait(100);
@@ -692,6 +701,7 @@ describe('a host page', () => {
     expect(browser.timers.delays).toEqual([]);
     vi.mocked(generateRoomCode).mockReturnValue(WXYZ);
     await userEvent.click(tab.view.getByRole('button', { name: 'Start a new room' }));
+    await openFromForm(tab);
     expect(await readRoomCode(tab)).toBe(WXYZ);
   });
 
@@ -705,6 +715,7 @@ describe('a host page', () => {
       await tab.view.findByText('The saved room could not be read, so it cannot be resumed.'),
     ).toBeVisible();
     await userEvent.click(tab.view.getByRole('button', { name: 'Start a new room' }));
+    await openFromForm(tab);
     expect(await readRoomCode(tab)).toBe(ABCD);
   });
 
@@ -763,6 +774,7 @@ describe('a host page', () => {
     const { transport, stats } = track(network.createTransport());
 
     const host = renderApp('/host', transport, RECOVERY_OFF);
+    await openFromForm(host);
 
     expect(await readRoomCode(host)).toBe(ABCD);
     await waitFor(() => {
@@ -785,6 +797,7 @@ describe('a host page and the room lock', () => {
     const browser = newBrowser(lock);
     const hostRecovery = newTab(browser);
     const first = renderApp('/host', network.createTransport(), hostRecovery);
+    await openFromForm(first);
     expect(await readRoomCode(first)).toBe(ABCD);
     first.unmount();
     await wait(100);
@@ -884,6 +897,7 @@ describe('a host page and the room lock', () => {
     const browser = newBrowser(gated);
     const hostRecovery = newTab(browser);
     const first = renderApp('/host', network.createTransport(), hostRecovery);
+    await openFromForm(first);
     await readRoomCode(first);
     first.unmount();
     await wait(50);

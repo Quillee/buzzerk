@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { generateRoomCode } from '../domain/roomCode';
 import type { Transport } from '../domain/transport';
-import type { RoomCode } from '../domain/types';
+import type { RoomCode, RoomSettings } from '../domain/types';
 import { systemClock } from '../session/clock';
 import { createHostStore, resumeHostRoom, type HostStore } from '../session/hostStore';
 import { planHostStart, type ResumeError } from '../session/hostRecovery';
@@ -17,6 +17,7 @@ export const HELD_LOCK_RETRIES = 5;
 
 export type HostSession =
   | { readonly kind: 'opening' }
+  | { readonly kind: 'settingUp'; readonly onOpen: (settings: RoomSettings) => void }
   | {
       readonly kind: 'choosing';
       readonly plan: StartScreenPlan;
@@ -34,7 +35,8 @@ export type HostSession =
 
 type Intent =
   | { readonly kind: 'auto' }
-  | { readonly kind: 'new' }
+  | { readonly kind: 'choose' }
+  | { readonly kind: 'new'; readonly settings: RoomSettings }
   | { readonly kind: 'resume'; readonly code: RoomCode };
 
 type Run = { readonly id: number; readonly intent: Intent };
@@ -137,7 +139,7 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
           startAgain({ kind: 'resume', code });
         },
         onStartNew: () => {
-          startAgain({ kind: 'new' });
+          startAgain({ kind: 'choose' });
         },
       });
       if (timedOut || on === null) return;
@@ -162,25 +164,40 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
         }
         if (codeTakenRetries.current >= MAX_CODE_TAKEN_RETRIES) return;
         codeTakenRetries.current += 1;
-        startAgain({ kind: 'new' });
+        startAgain({ kind: 'new', settings: store.getState().room.settings });
       });
       show({
         kind: 'hosting',
         store,
         restart: () => {
           codeTakenRetries.current = 0;
-          const failed = store.getState().status === 'failed';
-          startAgain(
-            origin === 'resumed' && failed
-              ? { kind: 'resume', code: store.getState().room.code }
-              : { kind: 'new' },
-          );
+          const { status, room } = store.getState();
+          if (status !== 'failed') {
+            startAgain({ kind: 'choose' });
+          } else if (origin === 'resumed') {
+            startAgain({ kind: 'resume', code: room.code });
+          } else {
+            startAgain({ kind: 'new', settings: room.settings });
+          }
         },
       });
     };
 
-    const startNew = () => {
-      adopt(createHostStore({ transport, clock, code: generateRoomCode(), ...ports }), 'new', 0);
+    const startNew = (settings: RoomSettings) => {
+      adopt(
+        createHostStore({ transport, clock, code: generateRoomCode(), settings, ...ports }),
+        'new',
+        0,
+      );
+    };
+
+    const chooseSettings = () => {
+      show({
+        kind: 'settingUp',
+        onOpen: (settings) => {
+          startAgain({ kind: 'new', settings });
+        },
+      });
     };
 
     // Returns false when the room is locked and the caller may try once more.
@@ -210,7 +227,7 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
           startAgain({ kind: 'resume', code });
         },
         onStartNew: () => {
-          startAgain({ kind: 'new' });
+          startAgain({ kind: 'choose' });
         },
       });
     }
@@ -226,7 +243,7 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
       };
       switch (plan.kind) {
         case 'newRoom':
-          startNew();
+          chooseSettings();
           return;
         case 'resume':
           if (plan.automatic) {
@@ -240,7 +257,7 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
               startAgain({ kind: 'resume', code: plan.code });
             },
             onStartNew: () => {
-              startAgain({ kind: 'new' });
+              startAgain({ kind: 'choose' });
             },
           });
           return;
@@ -263,12 +280,16 @@ export function useHostSession(transport: Transport, recovery: AppRecovery): Hos
     }
 
     const startFresh = () => {
-      startAgain({ kind: 'new' });
+      startAgain({ kind: 'choose' });
     };
 
     async function begin(intent: Intent): Promise<void> {
-      if (host === undefined || intent.kind === 'new') {
-        startNew();
+      if (intent.kind === 'new') {
+        startNew(intent.settings);
+        return;
+      }
+      if (host === undefined || intent.kind === 'choose') {
+        chooseSettings();
         return;
       }
       if (intent.kind === 'resume') {

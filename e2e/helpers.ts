@@ -43,6 +43,7 @@ export async function hostRoom(browser: Browser): Promise<{ host: Page; code: st
   const host = await openPage(browser);
   await host.goto('./');
   await host.getByRole('button', { name: 'Host a game' }).click();
+  await host.getByRole('button', { name: 'Open room' }).click();
   const roomCode = host.getByRole('img', { name: /^Room code/ });
   await expect(roomCode).toHaveText(ROOM_CODE);
   return { host, code: (await roomCode.textContent()) ?? '' };

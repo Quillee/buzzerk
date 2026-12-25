@@ -54,6 +54,7 @@ export async function hostRoom(
   if (fakeClock) await host.clock.install();
   await host.goto('./');
   await host.getByRole('button', { name: 'Host a game' }).click();
+  await host.getByRole('button', { name: 'Open room' }).click();
   return { host, code: await roomCode(host) };
 }
 
