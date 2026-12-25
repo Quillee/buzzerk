@@ -33,6 +33,12 @@ describe('HostScreen', () => {
     expect(screen.getByText('Opening room…')).toBeInTheDocument();
   });
 
+  it('announces that the room is opening', () => {
+    renderHost({ status: 'opening' });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Opening room…');
+  });
+
   it.each([
     ['brokerUnreachable', "Can't reach the connection service. Check your internet and try again."],
     ['codeTaken', 'That room code is in use.'],

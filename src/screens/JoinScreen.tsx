@@ -108,6 +108,9 @@ export function JoinScreen({ store, initialCode = '' }: JoinScreenProps) {
             {message}
           </p>
         )}
+        <span role="status" className="visually-hidden">
+          {connecting ? 'Joining…' : null}
+        </span>
         <button type="submit" className="button button--primary" aria-disabled={connecting}>
           {connecting ? 'Joining…' : 'Join room'}
         </button>

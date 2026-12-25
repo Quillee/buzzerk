@@ -27,12 +27,14 @@ test('a 3x correct answer and a score edit show on the player screen', async ({ 
   await press(host, 'Correct 3x');
   await expect(ada.getByText('Your score: 3')).toBeVisible();
 
-  await host.getByRole('button', { name: "Edit Ada's score" }).click();
+  await host.getByRole('button', { name: 'Ada, 3 points, edit score' }).click();
   await host.getByRole('textbox', { name: "Ada's score" }).fill('12');
   await host.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
   await control(host, "Set Ada's score").click();
   await expect(ada.getByText('Your score: 12')).toBeVisible();
-  await expect(host.getByRole('button', { name: "Edit Ada's score" })).toContainText('12');
+  await expect(host.getByRole('button', { name: 'Ada, 12 points, edit score' })).toContainText(
+    '12',
+  );
 });
 
 test('the chips come back at 1x for the next question', async ({ browser }) => {
@@ -117,7 +119,7 @@ for (const viewport of [
 
     await press(host, 'Arm buzzer');
     await buzz(ada);
-    await host.getByRole('button', { name: "Edit Ada's score" }).click();
+    await host.getByRole('button', { name: 'Ada, 0 points, edit score' }).click();
 
     const fits = [
       ...['1x', '2x', '3x'].map((chip) => host.getByRole('radio', { name: chip })),

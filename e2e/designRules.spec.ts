@@ -1,5 +1,24 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DESIGN_STATES, HOST, openState, ROSTER_SIZE, type DesignState, type Rule } from './states';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type Player,
+  type PlayerId,
+  type RoomBase,
+  type RoomCode,
+  type RoomState,
+} from '../src/domain/types';
+import { DOUBLE_CLICK_SETTLED_MS } from './game';
+import {
+  DESIGN_STATES,
+  HOST,
+  openPlayerRoom,
+  openState,
+  PHONE,
+  ROSTER_SIZE,
+  type DesignState,
+  type Rule,
+  type Viewport,
+} from './states';
 
 const TEXT_MIN_PX = 16;
 const SCORE_MIN_PX = 32;
@@ -211,4 +230,109 @@ test.describe('design rules', () => {
       test(title, body);
     }
   }
+});
+
+function stateNamed(name: string): DesignState {
+  const found = DESIGN_STATES.find((state) => state.name === name);
+  if (found === undefined) throw new Error(`No design state named ${name}`);
+  return found;
+}
+
+const SMALL_PHONE: Viewport = { width: 320, height: 568 };
+const PHONE_SIZES: readonly Viewport[] = [SMALL_PHONE, PHONE];
+const DETAIL_MIN_PX = 16;
+const CONFIRM_MIN_PX = 16;
+
+const ME = 'me' as PlayerId;
+const RIVAL = 'ada' as PlayerId;
+const PLAYERS: readonly Player[] = [
+  { id: ME, name: 'Me', score: 2, presence: 'connected' },
+  { id: RIVAL, name: 'Ada', score: 3, presence: 'connected' },
+];
+const BASE: RoomBase = {
+  code: 'WXYZ' as RoomCode,
+  settings: DEFAULT_ROOM_SETTINGS,
+  players: PLAYERS,
+  started: true,
+  opening: 1,
+  barred: [],
+  lastJudgment: null,
+};
+
+const DETAIL_ROOMS: readonly RoomState[] = [
+  {
+    ...BASE,
+    phase: 'armed',
+    armedAt: 0,
+    candidates: [],
+    barred: [{ playerId: ME, reason: 'incorrect' }],
+    lastJudgment: { playerId: ME, verdict: 'incorrect', points: 0 },
+  },
+  {
+    ...BASE,
+    phase: 'locked',
+    winnerId: RIVAL,
+    barred: [{ playerId: ME, reason: 'joinedLate' }],
+  },
+];
+
+test.describe('phone text and layout', () => {
+  for (const viewport of PHONE_SIZES) {
+    test(`the buzzer detail line is ${DETAIL_MIN_PX} px at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      const sizes: number[] = [];
+      for (const room of DETAIL_ROOMS) {
+        await openPlayerRoom(page, viewport, room);
+        const detail = page.locator('.buzzer-status__detail');
+        await expect(detail).toBeVisible();
+        sizes.push(
+          ...(await detail.evaluateAll((elements) =>
+            elements.map((element) => Number.parseFloat(getComputedStyle(element).fontSize)),
+          )),
+        );
+      }
+      expect(sizes.length, 'buzzer detail lines found').toBe(DETAIL_ROOMS.length);
+      expect(
+        sizes.filter((size) => size < DETAIL_MIN_PX),
+        `buzzer detail lines under ${DETAIL_MIN_PX} px`,
+      ).toEqual([]);
+    });
+
+    test(`the host confirm label is ${CONFIRM_MIN_PX} px at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await openState(page, {
+        ...stateNamed('host between questions, 12 players'),
+        viewport,
+      });
+      await page.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
+      await page.getByRole('button', { name: 'End game' }).click();
+      const confirm = page.locator('.host-controls .button--confirm');
+      await expect(confirm).toHaveText('Press again to end game');
+      const size = await confirm.evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).fontSize),
+      );
+      expect(size, 'host confirm label size').toBeGreaterThanOrEqual(CONFIRM_MIN_PX);
+    });
+  }
+});
+
+test(`the rule line under the buzzer is on screen under the reconnect notice at ${SMALL_PHONE.width}x${SMALL_PHONE.height}`, async ({
+  page,
+}) => {
+  await openState(page, {
+    ...stateNamed('reconnect notice over the buzzer'),
+    viewport: SMALL_PHONE,
+  });
+  const rule = await page.locator('main.screen--buzzer p.status-text').last().boundingBox();
+  const notice = await page.locator('.reconnect-notice').boundingBox();
+  expect(rule, 'rule line').not.toBeNull();
+  expect(notice, 'reconnect notice').not.toBeNull();
+  expect(rule?.y ?? 0, 'rule line top under the notice').toBeGreaterThanOrEqual(
+    (notice?.y ?? 0) + (notice?.height ?? 0),
+  );
+  expect((rule?.y ?? 0) + (rule?.height ?? 0), 'rule line bottom on screen').toBeLessThanOrEqual(
+    SMALL_PHONE.height,
+  );
 });

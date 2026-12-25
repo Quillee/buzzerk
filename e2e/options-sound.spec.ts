@@ -84,7 +84,7 @@ test('a full game under lock out and re-open: multipliers, a re-buzz, a score ed
   });
 
   await test.step('the host edits Ada to 6 between questions', async () => {
-    await host.getByRole('button', { name: "Edit Ada's score" }).click();
+    await host.getByRole('button', { name: /^Ada, \d+ points?, edit score$/ }).click();
     await host.getByRole('textbox', { name: "Ada's score" }).fill('6');
     await host.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
     await control(host, "Set Ada's score").click();
@@ -148,7 +148,7 @@ test('a full game under wrong answer ends the question: nobody else buzzes and t
     await expectText([ada, ben], 'Ada answered correctly: +3 points');
     await expect(rows(host, 'Standings')).toHaveText(['1Ada5 points', '2Ben0 points']);
 
-    await host.getByRole('button', { name: "Edit Ada's score" }).click();
+    await host.getByRole('button', { name: /^Ada, \d+ points?, edit score$/ }).click();
     await host.getByRole('textbox', { name: "Ada's score" }).fill('6');
     await host.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
     await control(host, "Set Ada's score").click();

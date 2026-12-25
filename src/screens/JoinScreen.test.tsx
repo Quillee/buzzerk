@@ -83,6 +83,17 @@ describe('JoinScreen', () => {
     expect(button).not.toHaveAttribute('disabled');
   });
 
+  it('has an empty status region before joining starts, so the change is announced', () => {
+    const { store } = renderJoin();
+
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    act(() => {
+      store.setState({ status: 'connecting' });
+    });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Joining…');
+  });
+
   it.each([
     [
       'failed',

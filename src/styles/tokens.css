@@ -9,6 +9,11 @@
   --color-accent-win: #d4537e;
   --color-state-fail: #5c2b29;
   --color-border-hairline: rgba(245, 239, 227, 0.14);
+  --color-border-control: color-mix(
+    in srgb,
+    var(--color-text-primary) 40%,
+    var(--color-surface-base)
+  );
 
   --font-display: 'Bebas Neue', sans-serif;
   --font-body: 'Space Grotesk', sans-serif;

@@ -37,7 +37,11 @@ export function HostScreen({ store, joinUrl, onRestart, sound }: HostScreenProps
         {title}
       </ScreenHeading>
       {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} mute={sound.mute} /> : null}
-      {status === 'opening' ? <p className="status-text">Opening room…</p> : null}
+      {status === 'opening' ? (
+        <p role="status" className="status-text">
+          Opening room…
+        </p>
+      ) : null}
       {status === 'failed' ? (
         <>
           <p role="alert" className="notice notice--error">

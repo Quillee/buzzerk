@@ -40,19 +40,14 @@ test('muting a player stops its cues, the mute survives a reload, and unmuting p
   await expectCues(ada, ROUND);
 
   await ada.getByRole('button', { name: 'Sound on' }).click();
-  await expect(ada.getByRole('button', { name: 'Sound off' })).toHaveAttribute(
-    'aria-pressed',
-    'false',
-  );
+  await expect(ada.getByRole('button', { name: 'Sound off' })).toBeVisible();
   await playRound(host, ada, 2);
   await expectCues(ada, ROUND);
 
   await ada.reload();
-  await expect(ada.getByRole('button', { name: 'Sound off' })).toHaveAttribute(
-    'aria-pressed',
-    'false',
-    { timeout: RECOVERY_TIMEOUT_MS },
-  );
+  await expect(ada.getByRole('button', { name: 'Sound off' })).toBeVisible({
+    timeout: RECOVERY_TIMEOUT_MS,
+  });
   // The reload drops the unlock, so the page is unlocked again before the muted round. Then only
   // the mute can silence it.
   await unlockSound(ada);
@@ -60,10 +55,7 @@ test('muting a player stops its cues, the mute survives a reload, and unmuting p
   await expectCues(ada, []);
 
   await ada.getByRole('button', { name: 'Sound off' }).click();
-  await expect(ada.getByRole('button', { name: 'Sound on' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expect(ada.getByRole('button', { name: 'Sound on' })).toBeVisible();
   await playRound(host, ada, 4);
   await expectCues(ada, ROUND);
 });

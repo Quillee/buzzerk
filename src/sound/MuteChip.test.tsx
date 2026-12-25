@@ -16,11 +16,11 @@ function renderChip(storage: KeyValueStore) {
 const soundChip = () => screen.getByRole('button', { name: /Sound (on|off)/ });
 
 describe('MuteChip', () => {
-  it('starts as Sound on, pressed, when nothing is saved', () => {
+  it('starts as Sound on when nothing is saved', () => {
     renderChip(createMemoryStore());
 
-    expect(soundChip()).toHaveTextContent('Sound on');
-    expect(soundChip()).toHaveAttribute('aria-pressed', 'true');
+    expect(soundChip()).toHaveAccessibleName('Sound on');
+    expect(soundChip()).not.toHaveAttribute('aria-pressed');
   });
 
   it('toggles between Sound on and Sound off and saves each choice', async () => {
@@ -30,8 +30,7 @@ describe('MuteChip', () => {
 
     await user.click(soundChip());
 
-    expect(soundChip()).toHaveTextContent('Sound off');
-    expect(soundChip()).toHaveAttribute('aria-pressed', 'false');
+    expect(soundChip()).toHaveAccessibleName('Sound off');
     expect(mute.getState().muted).toBe(true);
     expect(storage.raw.get(MUTE_STORAGE_KEY)).toBe('true');
 
@@ -46,8 +45,7 @@ describe('MuteChip', () => {
     storage.raw.set(MUTE_STORAGE_KEY, 'true');
     renderChip(storage);
 
-    expect(soundChip()).toHaveTextContent('Sound off');
-    expect(soundChip()).toHaveAttribute('aria-pressed', 'false');
+    expect(soundChip()).toHaveAccessibleName('Sound off');
   });
 
   it('still toggles for the page when storage is unavailable', async () => {

@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import type { HostMessage } from '../src/domain/protocol';
 import {
   DEFAULT_ROOM_SETTINGS,
   MAX_SCORE,
@@ -392,6 +393,24 @@ export async function openState(page: Page, state: DesignState): Promise<void> {
     page.getByText(state.text, { exact: true }).filter({ visible: true }).first(),
   ).toBeVisible();
   await expectBebasLoaded(page);
+}
+
+export async function openPlayerRoom(
+  page: Page,
+  viewport: Viewport,
+  room: RoomState,
+): Promise<void> {
+  await page.setViewportSize(viewport);
+  await page.goto('harness/player.html');
+  await page.waitForFunction(() => window.fakeHost?.received.length === 1);
+  await page.evaluate((sent) => window.fakeHost?.send(sent), {
+    type: 'joinAccepted',
+    playerId: id('me'),
+  } satisfies HostMessage);
+  await page.evaluate((sent) => window.fakeHost?.send(sent), {
+    type: 'snapshot',
+    state: room,
+  } satisfies HostMessage);
 }
 
 // A Bebas Neue face that is not loaded would be measured with a fallback font.

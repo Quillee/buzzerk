@@ -8,21 +8,22 @@ export type SourceText = { readonly file: string; readonly text: string };
 export type FileRule = (file: string, source: string) => readonly Breach[];
 
 const HAIRLINE_TOKEN = 'var(--color-border-hairline)';
+const CONTROL_TOKEN = 'var(--color-border-control)';
 const TILT_CLASSES: readonly string[] = ['wordmark', 'tilt', 'won-title'];
 const HAIRLINE_CLASSES: readonly string[] = [
   'option-card',
   'notice',
   'mute-chip',
   'multiplier-chip__label',
-  'score-edit__field',
-  'input',
   'reconnect-notice',
 ];
+const CONTROL_CLASSES: readonly string[] = ['input', 'score-edit__field'];
 const LOCALE_STRING = 'en-GB';
 const ALLOWED_CAPS_WORD = /\bHTTPS\b/g;
 
 const TILT_SELECTORS: ReadonlySet<string> = new Set(TILT_CLASSES.map((name) => `.${name}`));
 const HAIRLINE_SELECTORS: ReadonlySet<string> = new Set(HAIRLINE_CLASSES.map((name) => `.${name}`));
+const CONTROL_SELECTORS: ReadonlySet<string> = new Set(CONTROL_CLASSES.map((name) => `.${name}`));
 
 const parseCss = (file: string, css: string): Root => postcss.parse(css, { from: file });
 
@@ -205,19 +206,25 @@ export function classesWithRestingBorder(css: string): readonly string[] {
   return names;
 }
 
-export function checkHairlineBorders(file: string, css: string): readonly Breach[] {
-  const breaches: Breach[] = [];
-  parseCss(file, css).walkRules((rule) => {
-    const named = rule.selectors.filter((selector) => HAIRLINE_SELECTORS.has(selector));
-    if (named.length === 0) return;
-    rule.walkDecls(BORDER_COLOUR, (decl) => {
-      if (!decl.value.includes(HAIRLINE_TOKEN)) {
-        breaches.push(breach(file, lineOf(decl), `${named.join(', ')} ${describeDecl(decl)}`));
-      }
+const borderTokenBreaches =
+  (selectors: ReadonlySet<string>, token: string) =>
+  (file: string, css: string): readonly Breach[] => {
+    const breaches: Breach[] = [];
+    parseCss(file, css).walkRules((rule) => {
+      const named = rule.selectors.filter((selector) => selectors.has(selector));
+      if (named.length === 0) return;
+      rule.walkDecls(BORDER_COLOUR, (decl) => {
+        if (!decl.value.includes(token)) {
+          breaches.push(breach(file, lineOf(decl), `${named.join(', ')} ${describeDecl(decl)}`));
+        }
+      });
     });
-  });
-  return breaches;
-}
+    return breaches;
+  };
+
+export const checkHairlineBorders = borderTokenBreaches(HAIRLINE_SELECTORS, HAIRLINE_TOKEN);
+
+export const checkControlBorders = borderTokenBreaches(CONTROL_SELECTORS, CONTROL_TOKEN);
 
 const scriptKind = (file: string): ts.ScriptKind =>
   file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { MAX_SCORE } from '../domain/types';
 import { GuardedButton } from './GuardedButton';
-import { pointsUnit } from './pointsText';
+import { pointsText, pointsUnit } from './pointsText';
 import { DOUBLE_CLICK_SETTLE_MS, type PressGuard } from './usePressGuard';
 
 const WHOLE_SCORE = /^\d{1,4}$/;
@@ -77,7 +77,7 @@ export function ScoreEditControl({
           ref={openRef}
           type="button"
           className="standings__score standings__score--edit"
-          aria-label={`Edit ${name}'s score`}
+          aria-label={`${name}, ${pointsText(score)}, edit score`}
           onClick={() => {
             guard.restart();
             setIsRefused(false);

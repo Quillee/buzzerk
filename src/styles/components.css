@@ -356,7 +356,7 @@
 
 @media (max-width: 899px) {
   .host-controls .button--confirm {
-    font-size: 0.875rem;
+    font-size: 1rem;
   }
 }
 
@@ -491,7 +491,7 @@
   cursor: pointer;
 }
 
-.mute-chip[aria-pressed='false'] {
+.mute-chip--muted {
   color: var(--color-text-muted);
 }
 
@@ -540,7 +540,7 @@
   box-sizing: border-box;
   width: 6ch;
   padding: var(--space-2);
-  border: 1px solid var(--color-border-hairline);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-surface-base);
   color: var(--color-text-primary);
@@ -675,7 +675,7 @@
 }
 
 .buzzer-status__detail {
-  font-size: 0.875rem;
+  font-size: 1rem;
 }
 
 /* Large display text, because the win flash sits behind it. */

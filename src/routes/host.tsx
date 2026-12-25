@@ -60,7 +60,9 @@ function OpeningRoom() {
   return (
     <main className="screen">
       <h1 className="visually-hidden">Host a game</h1>
-      <p className="status-text">Opening room…</p>
+      <p role="status" className="status-text">
+        Opening room…
+      </p>
     </main>
   );
 }

@@ -303,7 +303,8 @@ describe('score cap', () => {
 describe('score edit', () => {
   const started = (players = [ada, ben]) =>
     withBase(idleRoom(players), { started: true, opening: 1 });
-  const editButton = (name: string) => screen.getByRole('button', { name: `Edit ${name}'s score` });
+  const editButton = (name: string) =>
+    screen.getByRole('button', { name: new RegExp(`^${name}, \\d+ points?, edit score$`) });
   const field = () => screen.getByRole('textbox', { name: /score/i });
 
   it.each([
@@ -315,6 +316,19 @@ describe('score edit', () => {
 
     expect(editButton('Ada')).toHaveTextContent('5');
     expect(editButton('Ben')).toHaveTextContent('2');
+  });
+
+  it('names the player and the score on the score button', () => {
+    renderHost(started());
+
+    expect(screen.getByRole('button', { name: 'Ada, 5 points, edit score' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Ben, 2 points, edit score' })).toBeVisible();
+  });
+
+  it('says point in the singular for one point', () => {
+    renderHost(started([{ ...ada, score: 1 }, ben]));
+
+    expect(screen.getByRole('button', { name: 'Ada, 1 point, edit score' })).toBeVisible();
   });
 
   it('offers no edit once the game is over', () => {
@@ -549,7 +563,7 @@ describe('score edit keyboard', () => {
         />
       </div>,
     );
-    fireEvent.click(screen.getByRole('button', { name: "Edit Ada's score" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ada, 5 points, edit score' }));
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
 
@@ -566,7 +580,7 @@ describe('score edit focus and notice', () => {
       <button type="button">Outside</button>
     </>
   );
-  const editButton = () => screen.getByRole('button', { name: "Edit Ada's score" });
+  const editButton = () => screen.getByRole('button', { name: 'Ada, 5 points, edit score' });
 
   it('returns focus to the score button when the score changes while focus is in the editor', () => {
     const { rerender } = render(editorBeside(5));
@@ -575,7 +589,7 @@ describe('score edit focus and notice', () => {
 
     rerender(editorBeside(6));
 
-    expect(editButton()).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Ada, 6 points, edit score' })).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent('Score changed to 6.');
   });
 
@@ -588,7 +602,7 @@ describe('score edit focus and notice', () => {
     rerender(editorBeside(6));
 
     expect(outside).toHaveFocus();
-    expect(editButton()).not.toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Ada, 6 points, edit score' })).not.toHaveFocus();
   });
 
   it('keeps the same notice region mounted across opening and closing the editor', () => {

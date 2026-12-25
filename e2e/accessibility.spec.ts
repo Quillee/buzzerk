@@ -39,99 +39,10 @@ type BuzzerCase = {
   readonly text: string;
   readonly pressFirst?: boolean;
 };
-type FindingId = 'N5' | 'N6' | 'N10' | 'N13';
-type Finding = {
-  readonly id: FindingId;
-  readonly rule: string;
-  readonly projects: readonly string[];
-  readonly screens: readonly string[];
-};
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
-const LABEL_RULE = 'label-content-name-mismatch';
 const LIVE_STATUS_TEXTS: readonly string[] = ['Joining…', 'Opening room…'];
 const TOUCH_MIN_PX = 44;
-const PROJECTS: readonly string[] = [
-  'chromium',
-  'phone-small-webkit',
-  'phone-large-webkit',
-  'phone-android-chromium',
-];
-const SCORE_EDIT_SCREENS = ['host score edit open', 'host score edit refused'];
-const N10_SCREENS = [
-  'host armed, 12 players',
-  'host armed, 12 players, one away',
-  "host armed, 12 players, can't be saved",
-  'host between questions, 12 players',
-  'host between questions, 12 players, one away',
-  "host between questions, 12 players, can't be saved",
-  'host locked, 12 players',
-  'host locked, 12 players, one away',
-  "host locked, 12 players, can't be saved",
-  'host locked, winner at the score cap',
-  ...SCORE_EDIT_SCREENS,
-];
-const N13_SCREENS = [
-  'buzzer armed',
-  'buzzer pressed',
-  'buzzer won',
-  'buzzer beaten',
-  'buzzer locked out',
-  'buzzer late',
-  'buzzer between questions',
-  'buzzer game over',
-  'player armed',
-  'player game over',
-  'reconnecting',
-  'reconnect notice over the buzzer',
-  'host lobby, 12 players',
-  'host lobby, 12 players, one away',
-  "host lobby, 12 players, can't be saved",
-  'host between questions, 12 players',
-  'host between questions, 12 players, one away',
-  "host between questions, 12 players, can't be saved",
-  'host armed, 12 players',
-  'host armed, 12 players, one away',
-  "host armed, 12 players, can't be saved",
-  'host locked, 12 players',
-  'host locked, 12 players, one away',
-  "host locked, 12 players, can't be saved",
-  'host locked, winner at the score cap',
-  'host game over, 12 players',
-  'host game over, 12 players, one away',
-  "host game over, 12 players, can't be saved",
-  'host game over, four joint winners',
-  ...SCORE_EDIT_SCREENS,
-];
-
-// One row per finding. A screen listed here has a test that expects the finding; every other check is strict.
-const KNOWN_FINDINGS: readonly Finding[] = [
-  {
-    id: 'N5',
-    rule: 'input border under 3:1 against its surface',
-    projects: PROJECTS,
-    screens: ['join', 'joining', 'route /join', ...SCORE_EDIT_SCREENS],
-  },
-  {
-    id: 'N6',
-    rule: 'status text is not inside a live region',
-    projects: PROJECTS,
-    screens: ['joining', 'host opening room'],
-  },
-  {
-    id: 'N10',
-    rule: 'score button name does not contain the score',
-    projects: PROJECTS,
-    screens: N10_SCREENS,
-  },
-  {
-    id: 'N13',
-    rule: 'mute chip changes both its label and aria-pressed',
-    projects: PROJECTS,
-    screens: N13_SCREENS,
-  },
-];
-
 test.use({ reducedMotion: 'reduce' });
 
 const ME = 'me' as PlayerId;
@@ -271,7 +182,7 @@ const EXTRA_STATES: readonly DesignState[] = [
 
 async function openScoreEdit(page: Page): Promise<Locator> {
   await openState(page, stateNamed('host armed, 12 players'));
-  await page.getByRole('button', { name: "Edit Ada's score" }).click();
+  await page.getByRole('button', { name: 'Ada, 0 points, edit score' }).click();
   const field = page.getByRole('textbox', { name: "Ada's score" });
   await expect(field).toBeVisible();
   return field;
@@ -336,14 +247,6 @@ function phoneViewport(testInfo: TestInfo): Viewport {
 
 function viewportFor(screen: Screen, testInfo: TestInfo): Viewport {
   return screen.size === 'phone' ? phoneViewport(testInfo) : HOST;
-}
-
-function knownFor(screen: string, project: string): ReadonlySet<FindingId> {
-  return new Set(
-    KNOWN_FINDINGS.filter(
-      (finding) => finding.screens.includes(screen) && finding.projects.includes(project),
-    ).map((finding) => finding.id),
-  );
 }
 
 async function analyze(page: Page, name: string): Promise<AxeResults> {
@@ -412,7 +315,13 @@ function measureFields(): string[] {
   };
   const parseColor = (value: string): number[] => {
     const parts = (value.match(/[\d.]+/g) ?? []).map(Number);
-    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+    const scale = value.startsWith('color(') ? 255 : 1;
+    return [
+      (parts[0] ?? 0) * scale,
+      (parts[1] ?? 0) * scale,
+      (parts[2] ?? 0) * scale,
+      parts[3] ?? 1,
+    ];
   };
   const luminance = (rgb: readonly number[]): number => {
     const [r = 0, g = 0, b = 0] = rgb.map((channel) => {
@@ -471,12 +380,6 @@ async function fieldMessages(page: Page): Promise<string[]> {
   return page.evaluate(measureFields);
 }
 
-async function scoreNameMessages(page: Page, results: AxeResults): Promise<string[]> {
-  const axeMessages = describeViolations(results, (rule) => rule === LABEL_RULE);
-  const names = await page.evaluate(measureScoreNames);
-  return [...axeMessages, ...names];
-}
-
 async function liveMessages(page: Page): Promise<string[]> {
   return page.evaluate(measureLiveStatus, LIVE_STATUS_TEXTS);
 }
@@ -492,7 +395,7 @@ async function muteMessages(page: Page): Promise<string[]> {
   const before = await read();
   await chip.click();
   const after = await read();
-  if (before.label === after.label || before.pressed === after.pressed) return [];
+  if (before.label !== after.label && before.pressed === null && after.pressed === null) return [];
   return [
     `label ${JSON.stringify(before.label)} -> ${JSON.stringify(after.label)} and aria-pressed ${String(before.pressed)} -> ${String(after.pressed)}`,
   ];
@@ -509,60 +412,19 @@ async function layoutMessages(page: Page, size: 'phone' | 'host'): Promise<strin
 }
 
 for (const screen of SCREENS) {
-  test(`${screen.name}: axe, touch size and sideways scroll`, async ({ page }, testInfo) => {
+  test(`${screen.name}: axe, touch size, sideways scroll and the finding checks`, async ({
+    page,
+  }, testInfo) => {
     await screen.open(page, viewportFor(screen, testInfo));
-    const known = knownFor(screen.name, testInfo.project.name);
     const results = await analyze(page, screen.name);
     expect.soft(results.passes.length, `axe passes on ${screen.name}`).toBeGreaterThan(0);
-    const ignoredRules = known.has('N10') ? [LABEL_RULE] : [];
-    expect
-      .soft(
-        describeViolations(results, (rule) => !ignoredRules.includes(rule)),
-        `axe violations on ${screen.name}`,
-      )
-      .toEqual([]);
+    expect.soft(describeViolations(results), `axe violations on ${screen.name}`).toEqual([]);
     expect
       .soft(await layoutMessages(page, screen.size), 'touch size and sideways scroll')
       .toEqual([]);
+    expect.soft(await fieldMessages(page), 'N5 input borders').toEqual([]);
+    expect.soft(await liveMessages(page), 'N6 live region').toEqual([]);
+    expect.soft(await page.evaluate(measureScoreNames), 'N10 score button name').toEqual([]);
+    expect.soft(await muteMessages(page), 'N13 mute chip').toEqual([]);
   });
-
-  test(`${screen.name}: the finding checks that are not known here`, async ({ page }, testInfo) => {
-    await screen.open(page, viewportFor(screen, testInfo));
-    const known = knownFor(screen.name, testInfo.project.name);
-    if (!known.has('N5')) {
-      expect.soft(await fieldMessages(page), 'N5 input borders').toEqual([]);
-    }
-    if (!known.has('N6')) {
-      expect.soft(await liveMessages(page), 'N6 live region').toEqual([]);
-    }
-    if (!known.has('N10')) {
-      const results = await analyze(page, screen.name);
-      expect.soft(await scoreNameMessages(page, results), 'N10 score button name').toEqual([]);
-    }
-    if (!known.has('N13')) {
-      expect.soft(await muteMessages(page), 'N13 mute chip').toEqual([]);
-    }
-  });
-}
-
-for (const finding of KNOWN_FINDINGS) {
-  for (const screenName of finding.screens) {
-    const screen = SCREENS.find((candidate) => candidate.name === screenName);
-    if (screen === undefined)
-      throw new Error(`Known finding ${finding.id} names no screen ${screenName}`);
-    test(`${finding.id} ${screenName}: ${finding.rule}`, async ({ page }, testInfo) => {
-      await screen.open(page, viewportFor(screen, testInfo));
-      test.fail(
-        finding.projects.includes(testInfo.project.name),
-        `${finding.id} is known on ${testInfo.project.name}`,
-      );
-      if (finding.id === 'N5') expect(await fieldMessages(page), 'N5 input borders').toEqual([]);
-      if (finding.id === 'N6') expect(await liveMessages(page), 'N6 live region').toEqual([]);
-      if (finding.id === 'N10') {
-        const results = await analyze(page, screen.name);
-        expect(await scoreNameMessages(page, results), 'N10 score button name').toEqual([]);
-      }
-      if (finding.id === 'N13') expect(await muteMessages(page), 'N13 mute chip').toEqual([]);
-    });
-  }
 }

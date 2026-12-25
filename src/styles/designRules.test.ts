@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   checkAllCapsText,
+  checkControlBorders,
   checkHairlineBorders,
   checkInlineStyles,
   checkLiteralColour,
@@ -335,16 +336,33 @@ describe('static design rules on samples', () => {
         breaches: 1,
       },
       {
+        name: 'hairline resting border and a state variant',
+        file: 'a.css',
+        source:
+          '.notice { border: 1px solid var(--color-border-hairline); } .notice--error { border-color: var(--color-state-fail); }',
+        breaches: 0,
+      },
+    ]);
+  });
+
+  describe('S11 control borders', () => {
+    sampleTable(checkControlBorders, [
+      {
         name: 'input with no border',
         file: 'a.css',
         source: '.input { border: none; }',
         breaches: 1,
       },
       {
-        name: 'hairline resting border and a state variant',
+        name: 'input with the hairline token',
         file: 'a.css',
-        source:
-          '.notice { border: 1px solid var(--color-border-hairline); } .notice--error { border-color: var(--color-state-fail); }',
+        source: '.input { border: 1px solid var(--color-border-hairline); }',
+        breaches: 1,
+      },
+      {
+        name: 'score field with the control token',
+        file: 'a.css',
+        source: '.score-edit__field { border: 1px solid var(--color-border-control); }',
         breaches: 0,
       },
     ]);
@@ -452,16 +470,24 @@ describe('static design rules on the real files', () => {
     expect(onCss(checkHairlineBorders)).toEqual([]);
   });
 
+  it('S11 uses the control token for input borders', () => {
+    expect(onCss(checkControlBorders)).toEqual([]);
+  });
+
   it('S11 finds a resting border for every named card class', () => {
     const named = [
       'option-card',
       'notice',
       'mute-chip',
       'multiplier-chip__label',
-      'score-edit__field',
-      'input',
       'reconnect-notice',
     ];
+    const found = new Set(cssFiles.flatMap((file) => classesWithRestingBorder(file.text)));
+    expect(named.filter((name) => !found.has(name))).toEqual([]);
+  });
+
+  it('S11 finds a resting border for every control class', () => {
+    const named = ['input', 'score-edit__field'];
     const found = new Set(cssFiles.flatMap((file) => classesWithRestingBorder(file.text)));
     expect(named.filter((name) => !found.has(name))).toEqual([]);
   });
