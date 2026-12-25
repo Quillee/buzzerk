@@ -72,7 +72,7 @@ export function Standings({
                   {barText(bar.reason)}
                 </span>
               ) : null}
-              {away ? <span className="standings__mark standings__mark--away">away</span> : null}
+              {away ? <span className="standings__mark standings__mark--away">Away</span> : null}
             </span>
             {away && onRemove !== undefined ? (
               <RemovePlayerControl

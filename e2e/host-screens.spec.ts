@@ -13,6 +13,7 @@ import {
   status,
 } from './game';
 import { DOUBLE_CLICK_SETTLE_MS } from '../src/screens/usePressGuard';
+import { textBox } from './helpers';
 import {
   DEFAULT_ROOM_SETTINGS,
   type PlayerId,
@@ -28,6 +29,7 @@ const ROSTER_TIMEOUT_MS = 90_000;
 const KEY_REPEAT_MS = 50;
 const MIN_TARGET_PX = 44;
 const MIN_JUDGMENT_GAP_PX = 32;
+const MIN_LABEL_INSET_PX = 8;
 const WIDE_NAME = 'W'.repeat(20);
 const WIDE = { width: 1280, height: 720 };
 const PORTRAIT = { width: 390, height: 844 };
@@ -325,6 +327,22 @@ test.describe('host layout', () => {
       expect(overlaps(boxOf(locked, 'End question'), correct)).toBe(false);
     });
   }
+
+  test('Incorrect keeps its words 8 px clear of its edges on a phone', async ({ browser }) => {
+    const { host, code } = await hostRoom(browser, { viewport: PORTRAIT });
+    const [ada] = await joinPlayers(browser, code, ['Ada']);
+    await press(host, 'Arm buzzer');
+    await buzz(ada);
+    const incorrect = control(host, 'Incorrect');
+    await expect(incorrect).toBeVisible();
+    const edge = await incorrect.boundingBox();
+    if (edge === null) throw new Error('Incorrect has no box');
+    const words = await textBox(incorrect);
+    expect(words.x - edge.x).toBeGreaterThanOrEqual(MIN_LABEL_INSET_PX);
+    expect(edge.x + edge.width - (words.x + words.width)).toBeGreaterThanOrEqual(
+      MIN_LABEL_INSET_PX,
+    );
+  });
 
   test('a player joining does not move the controls of a phone host', async ({ browser }) => {
     const { host, code } = await hostRoom(browser, { viewport: PORTRAIT });

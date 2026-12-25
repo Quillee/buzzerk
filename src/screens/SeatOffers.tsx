@@ -10,7 +10,7 @@ type SeatOffersProps = {
 export function SeatOffers({ code, offers, claimSeat }: SeatOffersProps) {
   if (offers.length === 0) return null;
   return (
-    <ul className="player-list" aria-label="Saved seats">
+    <ul className="player-list" role="list" aria-label="Saved seats">
       {offers.map((offer) => (
         <li key={offer.playerId}>
           <button

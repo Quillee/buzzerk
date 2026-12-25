@@ -15,6 +15,20 @@ export const PHONE: BrowserContextOptions = {
   hasTouch: true,
   reducedMotion: 'reduce',
 };
+export async function textBox(locator: Locator): Promise<{
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}> {
+  return locator.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+}
+
 export const ROOM_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
 
 const openedPages: Page[] = [];

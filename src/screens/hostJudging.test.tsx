@@ -249,8 +249,8 @@ describe('score cap', () => {
 
   it('announces the reason through a polite status when Correct becomes disabled', () => {
     renderHost(nearCap(MAX_SCORE - 2));
-    const judge = chip('1x').closest<HTMLElement>('.host-controls__judge');
-    const status = within(judge as HTMLElement).getByRole('status');
+    const controls = chip('1x').closest<HTMLElement>('.host-controls');
+    const status = within(controls as HTMLElement).getByRole('status');
     expect(status).toBeEmptyDOMElement();
 
     chooseChip('3x');

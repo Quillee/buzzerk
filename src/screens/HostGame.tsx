@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { Fragment, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { toStandings } from '../domain/ranking';
 import { MAX_PLAYERS, type Barred, type PlayerId, type RoomState } from '../domain/types';
@@ -35,7 +35,16 @@ export function HostGame({ store, joinUrl, mute }: HostGameProps) {
           <p className="room-code" role="img" aria-label={`Room code ${spelledCode}`}>
             {room.code}
           </p>
-          <p className="host-game__join">{`Join at ${joinUrl}`}</p>
+          <div className="host-game__details">
+            <p className="host-game__join">
+              Join at <JoinAddress url={joinUrl} />
+            </p>
+            {actions.persistence === 'failing' ? (
+              <p role="status" className="notice notice--error host-game__notice">
+                This room can&apos;t be saved on this device. Don&apos;t refresh this page.
+              </p>
+            ) : null}
+          </div>
         </div>
         <div
           ref={statusRef}
@@ -67,6 +76,15 @@ export function HostGame({ store, joinUrl, mute }: HostGameProps) {
       </div>
     </div>
   );
+}
+
+function JoinAddress({ url }: { readonly url: string }) {
+  return url.split(/(?<=\/)/).map((segment, index) => (
+    <Fragment key={index}>
+      {segment}
+      {segment.endsWith('/') ? <wbr /> : null}
+    </Fragment>
+  ));
 }
 
 type ScoresProps = {

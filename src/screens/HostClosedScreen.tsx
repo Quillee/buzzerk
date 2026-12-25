@@ -30,7 +30,7 @@ export function HostClosedScreen({ finalStandings, onRestart }: HostClosedScreen
   );
   if (finalStandings === null) {
     return (
-      <main className="screen screen--host">
+      <main className="screen">
         {heading}
         {restart}
       </main>

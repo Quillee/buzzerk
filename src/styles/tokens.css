@@ -16,6 +16,7 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-round: 50%;
 
   --motion-easing-snap: cubic-bezier(0.34, 1.56, 0.64, 1);
   --motion-duration-brief: 500ms;
@@ -23,15 +24,18 @@
   --motion-duration-flash: 1s;
   --motion-duration-slam: 400ms;
   --motion-easing-flash: ease-in-out;
+  --motion-easing-breathe: ease-in-out;
 
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 16px;
-  --space-4: 24px;
   --space-5: 32px;
   --space-6: 48px;
 
   --tilt-stamp: -2deg;
+  --tilt-shake-1: -2.5deg;
+  --tilt-shake-2: 2deg;
+  --tilt-shake-3: -1.5deg;
 
   --mute-chip-width: 7.5rem;
 }

@@ -557,7 +557,7 @@ describe('a host page', () => {
     expect(refreshed.view.queryByRole('button', { name: /Resume room/ })).not.toBeInTheDocument();
     expect(refreshed.view.getByText('Alice')).toBeVisible();
     await waitFor(() => {
-      expect(rowOf(refreshed, 'Alice')).not.toHaveTextContent('away');
+      expect(rowOf(refreshed, 'Alice')).not.toHaveTextContent('Away');
     }, SLOW);
     expect(await alice.view.findByText('Waiting for the host', {}, SLOW)).toBeVisible();
   });

@@ -120,9 +120,9 @@ test.describe('round', () => {
 
     await expect(playerNames(host)).toHaveCount(2);
     await expect(playerNames(host)).toContainText(['Ada', 'Ben']);
-    await expect(playerRow(host, 'Ada')).toContainText('away');
+    await expect(playerRow(host, 'Ada')).toContainText('Away');
     await expect(playerRow(host, 'Ada').getByRole('button', { name: 'Remove Ada' })).toBeVisible();
-    await expect(playerRow(host, 'Ben')).not.toContainText('away');
+    await expect(playerRow(host, 'Ben')).not.toContainText('Away');
     await expect(playerRow(host, 'Ben').getByRole('button')).toHaveCount(0);
   });
 

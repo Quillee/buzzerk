@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { textBox } from './helpers';
 
 const SHOTS_DIR = process.env.SHOTS_DIR;
 const PHONE = { width: 390, height: 844 };
@@ -354,6 +355,70 @@ test.describe('layouts', () => {
     await page.setViewportSize(LANDSCAPE);
     const beside = await box(buzzer);
     expect((await box(list)).x).toBeGreaterThanOrEqual(beside.x + beside.width);
+  });
+});
+
+test.describe('join address', () => {
+  for (const { viewport, lines } of [
+    { viewport: HOST, lines: 1 },
+    { viewport: PHONE, lines: 2 },
+  ]) {
+    test(`breaks only after a slash at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await open(page, 'host-game');
+      const join = page.locator('.host-game__join');
+      await expect(join).toHaveText('Join at https://example.github.io/buzzerk/join');
+      const breaks = await join.evaluate(lineStarts);
+      expect(breaks.lines).toBeGreaterThanOrEqual(lines);
+      expect(breaks.before.filter((char) => char !== '/' && char !== ' ')).toEqual([]);
+    });
+  }
+});
+
+function lineStarts(element: Element): {
+  readonly lines: number;
+  readonly before: readonly string[];
+} {
+  const before: string[] = [];
+  let lines = 0;
+  let lineTop: number | null = null;
+  let previous = '';
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? '';
+    for (let index = 0; index < text.length; index += 1) {
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + 1);
+      const rect = range.getClientRects()[0];
+      if (rect === undefined) continue;
+      if (lineTop === null || Math.abs(rect.top - lineTop) > 1) {
+        if (lineTop !== null) before.push(previous);
+        lines += 1;
+        lineTop = rect.top;
+      }
+      previous = text.charAt(index);
+    }
+  }
+  return { lines, before };
+}
+
+test.describe('notices and captions', () => {
+  test('the reconnect notice title is in the primary text colour', async ({ page }) => {
+    await open(page, 'reconnect-notice');
+    expect(await style(page.locator('.reconnect-notice__title'), 'color')).toBe(
+      'rgb(245, 239, 227)',
+    );
+  });
+
+  test('the message sits centred under the heading on a closed room with standings', async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await open(page, 'room-closed-over');
+    const heading = await textBox(page.getByRole('heading', { name: 'Room closed' }));
+    const message = await textBox(page.getByText('The host closed the room.', { exact: true }));
+    expect(message.x + message.width / 2).toBeCloseTo(heading.x + heading.width / 2, 0);
   });
 });
 

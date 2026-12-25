@@ -37,7 +37,7 @@ describe('PlayerList', () => {
     render(<PlayerList players={[player('a', 'Alice'), awayPlayer('b', 'Bob')]} />);
 
     const bob = screen.getByText('Bob').closest('li');
-    expect(bob).toHaveTextContent('Bobaway');
+    expect(bob).toHaveTextContent('BobAway');
     expect(bob).toHaveClass('player-list__item--away');
     expect(screen.getByText('Alice').closest('li')).not.toHaveClass('player-list__item--away');
   });

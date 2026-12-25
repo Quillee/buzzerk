@@ -31,7 +31,7 @@ export function HostStartScreen({ plan, onResume, onStartNew }: HostStartScreenP
   switch (plan.kind) {
     case 'resume':
       return (
-        <main className="screen screen--host">
+        <main className="screen">
           {heading}
           <p className="status-text">
             {`This browser saved a room with ${countText(plan.playerCount)}.`}
@@ -44,7 +44,7 @@ export function HostStartScreen({ plan, onResume, onStartNew }: HostStartScreenP
       );
     case 'openElsewhere':
       return (
-        <main className="screen screen--host">
+        <main className="screen">
           {heading}
           <p className="status-text">{`Room ${plan.code} is open in another tab.`}</p>
           {startNew}
@@ -52,7 +52,7 @@ export function HostStartScreen({ plan, onResume, onStartNew }: HostStartScreenP
       );
     case 'cannotResume':
       return (
-        <main className="screen screen--host">
+        <main className="screen">
           {heading}
           <p className="status-text">{cannotResumeText(plan.reason)}</p>
           {startNew}

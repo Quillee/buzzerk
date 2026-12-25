@@ -570,7 +570,7 @@ describe('away players during a game', () => {
     const { actions } = renderHost(between({}, away));
     const standings = screen.getByRole('list', { name: 'Standings' });
 
-    expect(within(standings).getByText('away')).toBeVisible();
+    expect(within(standings).getByText('Away')).toBeVisible();
     press(button('Remove Ben'));
     expect(actions.removePlayer).not.toHaveBeenCalled();
     press(button('Yes, remove Ben'));
@@ -591,7 +591,7 @@ describe('away players during a game', () => {
   it('marks and offers removal while a question is open', () => {
     renderHost(armedRoom(away));
 
-    expect(screen.getByText('away')).toBeVisible();
+    expect(screen.getByText('Away')).toBeVisible();
     expect(button('Remove Ben')).toBeVisible();
   });
 

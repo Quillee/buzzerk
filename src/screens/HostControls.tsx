@@ -97,49 +97,51 @@ function JudgeControls({ room, actions, guard }: JudgeControlsProps) {
   const winner = room.players.find((player) => player.id === room.winnerId);
   const isCapped = winner !== undefined && wouldPassCap(winner.score, multiplier);
   return (
-    <div className="host-controls__judge">
-      <GuardedButton
-        guard={guard}
-        className="button--correct host-controls__correct"
-        disabled={isCapped}
-        describedBy={isCapped ? reasonId : undefined}
-        onPress={() => {
-          actions.judge(room.opening, 'correct', multiplier);
-        }}
-      >
-        {multiplier === 1 ? 'Correct' : `Correct ${multiplier}x`}
-      </GuardedButton>
-      <div role="radiogroup" aria-label="Points multiplier" className="multiplier-chips">
-        {MULTIPLIERS.map((value) => (
-          <label key={value} className="multiplier-chip">
-            <input
-              type="radio"
-              name={groupName}
-              className="multiplier-chip__input"
-              checked={multiplier === value}
-              onChange={() => {
-                setMultiplier(value);
-              }}
-            />
-            <span className="multiplier-chip__label">{`${value}x`}</span>
-          </label>
-        ))}
+    <>
+      <div className="host-controls__judge">
+        <GuardedButton
+          guard={guard}
+          className="button--correct host-controls__correct"
+          disabled={isCapped}
+          describedBy={isCapped ? reasonId : undefined}
+          onPress={() => {
+            actions.judge(room.opening, 'correct', multiplier);
+          }}
+        >
+          {multiplier === 1 ? 'Correct' : `Correct ${multiplier}x`}
+        </GuardedButton>
+        <div role="radiogroup" aria-label="Points multiplier" className="multiplier-chips">
+          {MULTIPLIERS.map((value) => (
+            <label key={value} className="multiplier-chip">
+              <input
+                type="radio"
+                name={groupName}
+                className="multiplier-chip__input"
+                checked={multiplier === value}
+                onChange={() => {
+                  setMultiplier(value);
+                }}
+              />
+              <span className="multiplier-chip__label">{`${value}x`}</span>
+            </label>
+          ))}
+        </div>
+        <GuardedButton
+          guard={guard}
+          className="button--incorrect host-controls__incorrect"
+          onPress={() => {
+            actions.judge(room.opening, 'incorrect');
+          }}
+        >
+          Incorrect
+        </GuardedButton>
       </div>
-      <GuardedButton
-        guard={guard}
-        className="button--incorrect host-controls__incorrect"
-        onPress={() => {
-          actions.judge(room.opening, 'incorrect');
-        }}
-      >
-        Incorrect
-      </GuardedButton>
       <p id={reasonId} role="status" className="host-controls__reason">
         {isCapped
           ? `Scores stop at ${MAX_SCORE}. Choose a lower multiplier or edit the score.`
           : null}
       </p>
-    </div>
+    </>
   );
 }
 

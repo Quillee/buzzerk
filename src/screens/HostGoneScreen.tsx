@@ -39,7 +39,7 @@ export function HostGoneScreen({
       )}
       <GuardedButton
         guard={guard}
-        className="button--primary"
+        className={onRetry === undefined ? 'button--primary' : ''}
         settleMs={DOUBLE_CLICK_SETTLE_MS}
         onPress={onLeave}
       >

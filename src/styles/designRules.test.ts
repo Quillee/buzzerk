@@ -416,11 +416,11 @@ describe('static design rules on the real files', () => {
     expect(onCss(checkLiteralFontFamily)).toEqual([]);
   });
 
-  it.fails('A8 S3: has no literal radius in the styles', () => {
+  it('S3: has no literal radius in the styles', () => {
     expect(onCss(checkLiteralRadius)).toEqual([]);
   });
 
-  it.fails('A1 S4: has no literal easing in the styles', () => {
+  it('S4: has no literal easing in the styles', () => {
     expect(onCss(checkLiteralEasing)).toEqual([]);
   });
 
@@ -428,7 +428,7 @@ describe('static design rules on the real files', () => {
     expect(onCss(checkLiteralDuration)).toEqual([]);
   });
 
-  it.fails('A7 S6: rotates only through tilt tokens', () => {
+  it('S6: rotates only through tilt tokens', () => {
     expect(onCss(checkRotation)).toEqual([]);
   });
 

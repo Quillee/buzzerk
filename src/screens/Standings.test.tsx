@@ -93,16 +93,16 @@ describe('Standings', () => {
     it('marks an away player with the word away and dims the row', () => {
       render(<Standings label="Standings" entries={toStandings(people)} players={people} />);
 
-      expect(rowOf('Bob')).toHaveTextContent('away');
+      expect(rowOf('Bob')).toHaveTextContent('Away');
       expect(rowOf('Bob')).toHaveClass('standings__row--away');
-      expect(rowOf('Cid')).not.toHaveTextContent('away');
+      expect(rowOf('Cid')).not.toHaveTextContent('Away');
       expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
     });
 
     it('marks nobody without the players', () => {
       render(<Standings label="Standings" entries={toStandings(people)} />);
 
-      expect(list()).not.toHaveTextContent('away');
+      expect(list()).not.toHaveTextContent('Away');
     });
 
     it('offers Remove on away rows only, and asks before removing', () => {

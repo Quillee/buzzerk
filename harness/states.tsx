@@ -3,6 +3,7 @@ import { createStore } from 'zustand/vanilla';
 import { createFakeSound } from '../src/app/fakeSound';
 import {
   DEFAULT_ROOM_SETTINGS,
+  MAX_SCORE,
   type Player,
   type PlayerId,
   type RoomBase,
@@ -54,6 +55,13 @@ const OVER_ROOM: RoomState = {
 };
 
 const ARMED_ROOM: RoomState = { ...BASE, phase: 'armed', armedAt: 0, candidates: [] };
+
+const CAPPED_ROOM: RoomState = {
+  ...BASE,
+  players: PLAYERS.map((player) => (player.id === ME ? { ...player, score: MAX_SCORE } : player)),
+  phase: 'idle',
+  interrupted: false,
+};
 
 function playerStore(
   data: Partial<Pick<PlayerState, 'status' | 'reason' | 'playerId' | 'room' | 'graceEndsAt'>>,
@@ -158,6 +166,8 @@ export const STATE_VIEWS: Readonly<Record<string, () => ReactNode>> = {
     playerScreen(
       playerStore({ status: 'reconnecting', reason: 'hostAway', playerId: ME, room: ARMED_ROOM }),
     ),
+  'score-cap': () =>
+    playerScreen(playerStore({ status: 'connected', playerId: ME, room: CAPPED_ROOM })),
   armed: () => playerScreen(playerStore({ status: 'connected', playerId: ME, room: ARMED_ROOM })),
   'host-gone': () => playerScreen(playerStore({ status: 'hostGone' })),
   'host-gone-over': () =>

@@ -267,8 +267,8 @@ const STATIC_STATES: readonly DesignState[] = [
   },
   {
     name: 'host closed with standings',
-    role: 'host private',
-    rules: PRIVATE,
+    role: 'host shared display',
+    rules: COMMON,
     text: 'Room closed',
     viewport: HOST,
     view: 'host-closed-over',
@@ -393,57 +393,6 @@ const DESIGN_STATES: readonly DesignState[] = [
   JOINT_WINNERS_STATE,
   CAPPED_STATE,
 ];
-
-// Each entry is a known failure: the test is written with test.fail and the finding id.
-const KNOWN_FAILURES: Readonly<Record<string, string>> = {
-  'B2 landing': 'A5',
-  'B2 join': 'A5',
-  'B2 host start, resume': 'A5',
-  'B2 host start, open elsewhere': 'A5',
-  'B2 host start, unreadable room': 'A5',
-  'B2 host settings': 'A5',
-  'B2 host recovering, timed out': 'A5',
-  'B2 host closed': 'A5',
-  'B2 host closed with standings': 'A5',
-  'B2 reconnecting': 'A5',
-  'B2 host gone': 'A5',
-  'B2 host gone with standings': 'A5',
-  'B2 room closed': 'A5',
-  'B2 room closed with standings': 'A5',
-  'B2 seat lost': 'A5',
-  'B2 player game over': 'A5',
-  'B2 player won': 'A5',
-  'B2 host between questions, 12 players': 'A5',
-  'B2 host between questions, 12 players, one away': 'A5',
-  "B2 host between questions, 12 players, can't be saved": 'A5',
-  'B2 host locked, 12 players': 'A5',
-  'B2 host locked, 12 players, one away': 'A5',
-  "B2 host locked, 12 players, can't be saved": 'A5',
-  'B2 host game over, 12 players': 'A5',
-  'B2 host game over, 12 players, one away': 'A5',
-  "B2 host game over, 12 players, can't be saved": 'A5',
-  'B2 host game over, four joint winners': 'A5',
-  'B2 host locked, winner at the score cap': 'A5',
-  'B6 host start, resume': 'A4',
-  'B6 host start, open elsewhere': 'A4',
-  'B6 host start, unreadable room': 'A4',
-  'B6 host recovering, timed out': 'A4',
-  'B6 host failed': 'A4',
-  'B6 host closed': 'A4',
-  'B6 host closed with standings': 'A4',
-  'B3 room closed': 'A2',
-  'B3 room closed with standings': 'A2',
-  'B7 host lobby, 12 players, one away': 'N1',
-  'B7 host between questions, 12 players, one away': 'N1',
-  'B7 host armed, 12 players, one away': 'N1',
-  'B7 host locked, 12 players, one away': 'N1',
-  'B7 host locked, winner at the score cap': 'N1',
-  "B7 host lobby, 12 players, can't be saved": 'N1',
-  "B7 host between questions, 12 players, can't be saved": 'N1',
-  "B7 host armed, 12 players, can't be saved": 'N1',
-  "B7 host locked, 12 players, can't be saved": 'N1',
-  "B7 host game over, 12 players, can't be saved": 'N1',
-};
 
 async function openState(page: Page, state: DesignState): Promise<void> {
   await page.setViewportSize(state.viewport);
@@ -674,12 +623,7 @@ test.describe('design rules', () => {
         await openState(page, state);
         await CHECKS[rule](page, state);
       };
-      const finding = KNOWN_FAILURES[`${rule} ${state.name}`];
-      if (finding === undefined) {
-        test(title, body);
-      } else {
-        test.fail(`${title} (${finding})`, body);
-      }
+      test(title, body);
     }
   }
 });

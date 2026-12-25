@@ -384,7 +384,7 @@ describe('BuzzerScreen between questions', () => {
       room: { ...idleRoom([alice, awayPlayer('b', 'Bob')]), started: true, opening: 1 },
     });
 
-    expect(within(screen.getByRole('list', { name: 'Standings' })).getByText('away')).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Standings' })).getByText('Away')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
   });
 });

@@ -58,7 +58,7 @@ function HostRoute() {
 function OpeningRoom() {
   useDocumentTitle('Host a game');
   return (
-    <main className="screen screen--host">
+    <main className="screen">
       <h1 className="visually-hidden">Host a game</h1>
       <p className="status-text">Opening room…</p>
     </main>

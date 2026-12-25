@@ -238,11 +238,32 @@
   margin: 0;
 }
 
-.host-game__join {
+.host-game__details {
+  display: flex;
   flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-2);
   min-width: 0;
+}
+
+.host-game__join {
   margin: 0;
-  overflow-wrap: anywhere;
+}
+
+.host-game__notice {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: 1rem;
+}
+
+@media (max-width: 23.9rem) {
+  .host-game__room {
+    flex-wrap: wrap;
+  }
+
+  .host-game__details {
+    flex-basis: 100%;
+  }
 }
 
 /* A fixed height, whatever the text, keeps the controls in place between phases. */
@@ -382,7 +403,7 @@
 }
 
 .host-controls__reason {
-  flex: 1 0 100%;
+  grid-area: 3 / 1 / 4 / -1;
   margin: 0;
   color: var(--color-text-muted);
 }
@@ -434,6 +455,23 @@
 .multiplier-chip__input:focus-visible + .multiplier-chip__label {
   outline: 2px solid var(--color-state-armed);
   outline-offset: 2px;
+}
+
+@media (orientation: portrait) and (max-width: 899px) {
+  .host-controls {
+    grid-template-rows: calc(4rem + var(--space-2) + 2.75rem) repeat(3, minmax(3rem, auto));
+  }
+
+  .host-controls__judge {
+    gap: var(--space-2) var(--space-5);
+  }
+
+  .multiplier-chips {
+    order: 1;
+    flex: 0 0 100%;
+    margin-inline: 0;
+    justify-content: center;
+  }
 }
 
 .mute-chip {
@@ -512,7 +550,7 @@
 
 .score-edit__error {
   flex: 1 0 100%;
-  color: var(--color-state-armed);
+  color: var(--color-text-primary);
 }
 
 .host-controls__main {
@@ -602,15 +640,15 @@
   }
 
   25% {
-    transform: rotate(-2.5deg);
+    transform: rotate(var(--tilt-shake-1));
   }
 
   50% {
-    transform: rotate(2deg);
+    transform: rotate(var(--tilt-shake-2));
   }
 
   75% {
-    transform: rotate(-1.5deg);
+    transform: rotate(var(--tilt-shake-3));
   }
 }
 
@@ -664,8 +702,16 @@
   right: max(var(--space-3), env(safe-area-inset-right));
 }
 
-@media (max-width: 19.9rem),
-  (orientation: landscape) and (max-width: 34rem) and (max-height: 500px) {
+.screen--under-notice {
+  padding-top: calc(var(--reconnect-notice-height, 0px) + var(--space-2));
+}
+
+.screen--under-notice .player-score,
+.screen--under-notice > .mute-chip {
+  top: calc(var(--reconnect-notice-height, 0px) + var(--space-2));
+}
+
+@media (max-width: 20rem), (orientation: landscape) and (max-width: 34rem) and (max-height: 500px) {
   .screen--buzzer {
     --mute-chip-width: 2.75rem;
   }
@@ -719,7 +765,8 @@
   flex-shrink: 0;
 }
 
-.screen--over .display {
+.screen--over .display,
+.screen--over > .status-text {
   text-align: center;
 }
 

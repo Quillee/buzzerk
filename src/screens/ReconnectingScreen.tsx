@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { Clock } from '../session/clock';
 import type { ReconnectReason } from '../session/playerStore';
 import type { MuteStore } from '../sound/muteStore';
@@ -34,11 +34,29 @@ export function ReconnectingScreen({
 // For a player who has a last known screen: the notice sits above it instead of replacing it.
 export function ReconnectingNotice(props: ReconnectingScreenProps) {
   const copy = reconnectCopy(props.reason);
+  const noticeRef = useRef<HTMLElement>(null);
+  useNoticeSpace(noticeRef);
   return (
-    <section className="reconnect-notice" aria-label="Connection">
+    <section ref={noticeRef} className="reconnect-notice" aria-label="Connection">
       <ReconnectingDetails {...props} title={copy.heading} />
     </section>
   );
+}
+
+function useNoticeSpace(noticeRef: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const notice = noticeRef.current;
+    if (notice === null || typeof ResizeObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty('--reconnect-notice-height', `${notice.offsetHeight}px`);
+    });
+    observer.observe(notice);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--reconnect-notice-height');
+    };
+  }, [noticeRef]);
 }
 
 function ReconnectingDetails({

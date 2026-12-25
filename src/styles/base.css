@@ -56,7 +56,7 @@ input {
       72vw,
       20rem,
       100dvh - var(--buzzer-room-above) - var(--buzzer-status-height) - var(--buzzer-room-below) -
-        2 * var(--space-3) - (var(--buzzer-edges))
+        2 * var(--space-3) - (var(--buzzer-edges)) - var(--reconnect-notice-height, 0px)
     )
   );
   position: relative;
@@ -153,6 +153,7 @@ h1[tabindex='-1']:focus {
   align-self: flex-start;
   margin: 0 0 0.4em;
   font-family: var(--font-display);
+  font-weight: 400;
   font-size: clamp(3.5rem, 18vw, 7rem);
   line-height: 1;
   transform: rotate(var(--tilt-stamp));
@@ -184,6 +185,7 @@ h1[tabindex='-1']:focus {
 .display {
   margin: 0;
   font-family: var(--font-display);
+  font-weight: 400;
   font-size: clamp(2rem, 6vw, 3.5rem);
   line-height: 1;
 }
@@ -328,6 +330,8 @@ h1[tabindex='-1']:focus {
 
 .player-list__remove {
   width: auto;
+  min-height: 2.75rem;
+  margin-block: calc(-1 * var(--space-2));
   flex-shrink: 0;
 }
 
@@ -336,13 +340,13 @@ h1[tabindex='-1']:focus {
   align-items: center;
   gap: var(--space-2);
   color: var(--color-state-armed);
-  animation: breathe var(--motion-duration-breathe) ease-in-out infinite;
+  animation: breathe var(--motion-duration-breathe) var(--motion-easing-breathe) infinite;
 }
 
 .armed-indicator__dot {
   width: 0.75rem;
   height: 0.75rem;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--color-state-armed);
 }
 
@@ -355,7 +359,7 @@ h1[tabindex='-1']:focus {
   margin-inline: auto;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--color-action-buzzer);
   color: var(--color-text-primary);
   font-family: var(--font-display);
@@ -377,21 +381,13 @@ h1[tabindex='-1']:focus {
 }
 
 .buzzer--armed {
-  animation: breathe var(--motion-duration-breathe) ease-in-out infinite;
+  animation: breathe var(--motion-duration-breathe) var(--motion-easing-breathe) infinite;
 }
 
 .buzzer--pressed {
   animation: none;
   transform: scale(0.96);
   box-shadow: 0 0 0 0.3rem var(--color-state-armed);
-}
-
-.buzzer--won {
-  background: var(--color-accent-win);
-}
-
-.accent-win {
-  color: var(--color-accent-win);
 }
 
 .visually-hidden {
@@ -445,7 +441,7 @@ h1[tabindex='-1']:focus {
 
 .reconnect-notice__title {
   margin: 0;
-  color: var(--color-state-armed);
+  color: var(--color-text-primary);
   font-family: var(--font-display);
   font-size: 1.5rem;
 }

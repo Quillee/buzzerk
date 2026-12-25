@@ -22,7 +22,6 @@ export function HostScreen({ store, joinUrl, onRestart, sound }: HostScreenProps
   useRoomSounds(store, sound.engine, readHostRoom);
   const status = useStore(store, (state) => state.status);
   const error = useStore(store, (state) => state.error);
-  const persistence = useStore(store, (state) => state.persistence);
   const code = useStore(store, (state) => state.room.code);
   const finalStandings = useStore(store, ({ room }) =>
     room.phase === 'over' ? room.standings : null,
@@ -33,15 +32,10 @@ export function HostScreen({ store, joinUrl, onRestart, sound }: HostScreenProps
   const title = hostTitle(status, code);
 
   return (
-    <main className={`screen screen--host${status === 'open' ? ' screen--host-game' : ''}`}>
+    <main className={`screen${status === 'open' ? ' screen--host screen--host-game' : ''}`}>
       <ScreenHeading page={title} className="visually-hidden">
         {title}
       </ScreenHeading>
-      {status === 'open' && persistence === 'failing' ? (
-        <p role="status" className="notice notice--error">
-          This room can&apos;t be saved on this device. Don&apos;t refresh this page.
-        </p>
-      ) : null}
       {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} mute={sound.mute} /> : null}
       {status === 'opening' ? <p className="status-text">Opening room…</p> : null}
       {status === 'failed' ? (

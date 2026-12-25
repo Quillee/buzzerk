@@ -21,7 +21,7 @@ export function PlayerList({ players, highlightId, onRemove }: PlayerListProps) 
             <span className="player-list__name">
               {player.id === highlightId ? `${player.name} (you)` : player.name}
             </span>
-            {away ? <span className="player-list__presence">away</span> : null}
+            {away ? <span className="player-list__presence">Away</span> : null}
             {away && onRemove !== undefined ? (
               <RemovePlayerControl
                 name={player.name}

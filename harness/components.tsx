@@ -126,7 +126,7 @@ function HostGameView() {
     <HostScreen
       sound={createFakeSound()}
       store={hostStore}
-      joinUrl="https://example.com/buzzerk/join"
+      joinUrl="https://example.github.io/buzzerk/join"
       onRestart={ignore}
     />
   );

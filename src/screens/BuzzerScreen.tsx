@@ -44,7 +44,9 @@ export function BuzzerScreen({ store, offline = false, mute }: BuzzerScreenProps
   return (
     <>
       {view.kind === 'won' ? <div className="win-flash" aria-hidden="true" /> : null}
-      <main className="screen screen--buzzer">
+      <main
+        className={offline ? 'screen screen--buzzer screen--under-notice' : 'screen screen--buzzer'}
+      >
         <ScreenHeading
           page={room === null ? 'Buzzer' : `Room ${room.code}`}
           className="visually-hidden"

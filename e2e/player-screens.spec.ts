@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { HostMessage } from '../src/domain/protocol';
+import { textBox } from './helpers';
 import {
   DEFAULT_ROOM_SETTINGS,
   type Barred,
@@ -10,6 +11,7 @@ import {
   type PlayerId,
   type RoomBase,
   type RoomCode,
+  MAX_SCORE,
   type RoomState,
 } from '../src/domain/types';
 
@@ -472,4 +474,41 @@ test('the rule line stays in view on a 320x568 phone with six players', async ({
       );
     }
   }
+});
+
+async function isUncovered(target: Locator): Promise<boolean> {
+  return target.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+}
+
+test.describe('reconnecting notice', () => {
+  for (const viewport of VIEWPORTS) {
+    test(`the score and the mute chip stay clear of the notice at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto('harness/components.html?view=reconnect-notice');
+      await page.evaluate(() => document.fonts.ready);
+      const notice = await box(page.locator('.reconnect-notice'));
+      expect(overlaps(notice, await textBox(page.locator('.player-score')))).toBe(false);
+      expect(overlaps(notice, await box(page.locator('.screen--buzzer > .mute-chip')))).toBe(false);
+      for (const name of ['Try again', 'Leave']) {
+        expect(await isUncovered(page.getByRole('button', { name, exact: true })), name).toBe(true);
+      }
+    });
+  }
+});
+
+test('a score at the cap keeps clear of the edge and the mute chip at 320x568', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('harness/components.html?view=score-cap');
+  await expect(page.locator('.player-score')).toHaveText(`Your score: ${MAX_SCORE}`);
+  const score = await textBox(page.locator('.player-score'));
+  const chip = await box(page.locator('.screen--buzzer > .mute-chip'));
+  expect(score.x).toBeGreaterThanOrEqual(8);
+  expect(score.x + score.width).toBeLessThanOrEqual(chip.x - 8);
 });

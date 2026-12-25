@@ -95,7 +95,7 @@ test.describe('recovery', () => {
     await scoreOnePoint(host, ada);
 
     await ada.close({ runBeforeUnload: false });
-    await expect(standingsRow(host, 'Ada')).toContainText('away', {
+    await expect(standingsRow(host, 'Ada')).toContainText('Away', {
       timeout: RECOVERY_TIMEOUT_MS,
     });
 
@@ -103,7 +103,7 @@ test.describe('recovery', () => {
     await adaAgain.goto(`./join?code=${code}`);
     const offer = adaAgain.getByRole('button', { name: 'Rejoin as Ada?' });
     await expect(offer).toBeVisible();
-    await expect(standingsRow(host, 'Ada')).toContainText('away');
+    await expect(standingsRow(host, 'Ada')).toContainText('Away');
 
     await offer.click();
 
@@ -111,7 +111,7 @@ test.describe('recovery', () => {
       timeout: RECOVERY_TIMEOUT_MS,
     });
     await expect(standingsRow(host, 'Ada')).toContainText('Ada');
-    await expect(standingsRow(host, 'Ada')).not.toContainText('away', {
+    await expect(standingsRow(host, 'Ada')).not.toContainText('Away', {
       timeout: RECOVERY_TIMEOUT_MS,
     });
     await expect(standingsRow(host, 'Ada')).toContainText('1 point');
@@ -164,7 +164,7 @@ test.describe('recovery', () => {
     await expect(ada.getByText('Your score: 1')).toBeVisible({ timeout: RECOVERY_TIMEOUT_MS });
     await expect(ben.getByText('Your score: 0')).toBeVisible({ timeout: RECOVERY_TIMEOUT_MS });
     await expect(standingsRow(host, 'Ben')).toContainText('Ben');
-    await expect(standingsRow(host, 'Ben')).not.toContainText('away');
+    await expect(standingsRow(host, 'Ben')).not.toContainText('Away');
 
     await press(host, 'Arm buzzer');
     await awaitBuzzable(ada);
@@ -307,7 +307,7 @@ test.describe('recovery', () => {
     await expect(playerNames(host)).toHaveCount(2);
 
     await ada.close({ runBeforeUnload: false });
-    await expect(playerRow(host, 'Ada')).toContainText('away', {
+    await expect(playerRow(host, 'Ada')).toContainText('Away', {
       timeout: RECOVERY_TIMEOUT_MS,
     });
 
@@ -317,7 +317,7 @@ test.describe('recovery', () => {
 
     await expect(host.getByRole('group', { name: 'Remove Ada?' })).toHaveCount(0);
     await expect(playerNames(host)).toHaveCount(2);
-    await expect(playerRow(host, 'Ada')).toContainText('away');
+    await expect(playerRow(host, 'Ada')).toContainText('Away');
 
     await playerRow(host, 'Ada').getByRole('button', { name: 'Remove Ada' }).click();
     await host.getByRole('button', { name: 'Yes, remove Ada' }).click();
@@ -345,7 +345,7 @@ test.describe('recovery', () => {
     await expect(playerNames(host)).toHaveCount(2);
 
     await ada.close({ runBeforeUnload: false });
-    await expect(playerRow(host, 'Ada')).toContainText('away', {
+    await expect(playerRow(host, 'Ada')).toContainText('Away', {
       timeout: RECOVERY_TIMEOUT_MS,
     });
     await playerRow(host, 'Ada').getByRole('button', { name: 'Remove Ada' }).click();

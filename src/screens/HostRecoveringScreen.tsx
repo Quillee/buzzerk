@@ -15,7 +15,7 @@ export function HostRecoveringScreen({
   onStartNew,
 }: HostRecoveringScreenProps) {
   return (
-    <main className="screen screen--host">
+    <main className="screen">
       <ScreenHeading page="Getting your room back" className="display">
         Getting your room back
       </ScreenHeading>
