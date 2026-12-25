@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostMessage } from '../domain/protocol';
 import type { Result } from '../domain/result';
 import type { PlayerTransport, Transport } from '../domain/transport';
-import type { PlayerId, RoomCode, RoomState } from '../domain/types';
+import type { PlayerId, RoomCode, RoomSettings, RoomState } from '../domain/types';
 import { createRoom } from '../domain/reducer';
 import {
   createFakeCrypto,
@@ -425,6 +425,24 @@ describe('host room recovery', () => {
       resumed.getState().close();
       ann.store.getState().close();
       bob.store.getState().close();
+    });
+
+    it('resumes with the settings it was opened with, not the defaults', async () => {
+      const network = createFakeNetwork();
+      const browser = newBrowser();
+      const wrongEndsQuestion: RoomSettings = { rebuzzRule: 'wrongEndsQuestion' };
+      const host = createHostStore({
+        ...hostDeps(network, browser),
+        code: CODE,
+        settings: wrongEndsQuestion,
+      });
+      await settle(0);
+
+      await crashHost(network, host);
+      const resumed = expectOk(await resume(network, browser));
+      expect(resumed.getState().room.settings).toEqual(wrongEndsQuestion);
+      expect(saved(browser).state.settings).toEqual(wrongEndsQuestion);
+      resumed.getState().close();
     });
 
     it('closes an open buzzer, keeps the lockouts, and reopens the same question on arm', async () => {

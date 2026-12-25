@@ -22,11 +22,14 @@ import { checkJoin, createRoom, reduceRoom } from '../domain/reducer';
 import type { HostTransport, Transport, TransportError, Unsubscribe } from '../domain/transport';
 import {
   BUZZ_WINDOW_MS,
+  DEFAULT_ROOM_SETTINGS,
   type Judgment,
+  type Multiplier,
   type PeerId,
   type PlayerId,
   type RoomCode,
   type RoomEvent,
+  type RoomSettings,
   type RoomState,
 } from '../domain/types';
 import type { Clock } from './clock';
@@ -57,8 +60,9 @@ export type HostState = {
   readonly persistence: HostPersistence;
   readonly room: RoomState;
   readonly arm: () => void;
-  readonly judge: (opening: number, verdict: Judgment['verdict']) => void;
+  readonly judge: (opening: number, verdict: Judgment['verdict'], multiplier?: Multiplier) => void;
   readonly undoJudgment: (opening: number) => void;
+  readonly editScore: (playerId: PlayerId, score: number) => void;
   readonly endQuestion: () => void;
   readonly endGame: () => void;
   readonly removePlayer: (playerId: PlayerId) => void;
@@ -80,7 +84,11 @@ type HostStoreBaseDeps = {
   readonly recovery?: HostRecovery;
 };
 
-export type HostStoreDeps = HostStoreBaseDeps & { readonly code: RoomCode };
+export type HostStoreDeps = HostStoreBaseDeps & {
+  readonly code: RoomCode;
+  // Fixed for the room once it opens; by default the room's rule is the default rule.
+  readonly settings?: RoomSettings;
+};
 export type ResumeHostDeps = HostStoreBaseDeps & {
   readonly recovery: HostRecovery;
   // Which saved room to resume; by default the one the start plan picks.
@@ -88,7 +96,7 @@ export type ResumeHostDeps = HostStoreBaseDeps & {
 };
 
 type Start =
-  | { readonly kind: 'new'; readonly code: RoomCode }
+  | { readonly kind: 'new'; readonly code: RoomCode; readonly settings: RoomSettings }
   | {
       readonly kind: 'resumed';
       readonly data: HostRoomData;
@@ -174,7 +182,11 @@ function judgeBuzz(
 const failedConnection = (): Result<HostTransport, TransportError> => err('connectionFailed');
 
 export function createHostStore(deps: HostStoreDeps): HostStore {
-  return buildHostStore(deps, { kind: 'new', code: deps.code });
+  return buildHostStore(deps, {
+    kind: 'new',
+    code: deps.code,
+    settings: deps.settings ?? DEFAULT_ROOM_SETTINGS,
+  });
 }
 
 export async function resumeHostRoom(
@@ -230,11 +242,12 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     persistence: 'off',
     room:
       start.kind === 'new'
-        ? createRoom(code)
+        ? createRoom(code, start.settings)
         : reduceRoom(start.data.state, { type: 'roomRestored' }),
     arm,
     judge,
     undoJudgment,
+    editScore,
     endQuestion,
     endGame,
     removePlayer,
@@ -620,17 +633,21 @@ function buildHostStore(deps: HostStoreBaseDeps, start: Start): HostStore {
     dispatchIfOpen({ type: 'armed', at: clock() });
   }
 
-  function judge(opening: number, verdict: Judgment['verdict']): void {
+  function judge(opening: number, verdict: Judgment['verdict'], multiplier: Multiplier = 1): void {
     const at = clock();
     dispatchIfOpen(
       verdict === 'correct'
-        ? { type: 'judged', opening, verdict, multiplier: 1, at }
+        ? { type: 'judged', opening, verdict, multiplier, at }
         : { type: 'judged', opening, verdict, at },
     );
   }
 
   function undoJudgment(opening: number): void {
     dispatchIfOpen({ type: 'judgmentUndone', opening });
+  }
+
+  function editScore(playerId: PlayerId, score: number): void {
+    dispatchIfOpen({ type: 'scoreEdited', playerId, score });
   }
 
   function endQuestion(): void {

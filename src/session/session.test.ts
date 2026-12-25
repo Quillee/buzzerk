@@ -11,10 +11,12 @@ import { createRoom, reduceRoom } from '../domain/reducer';
 import {
   BUZZ_WINDOW_MS,
   DEFAULT_ROOM_SETTINGS,
+  type Multiplier,
   type PeerId,
   type PlayerId,
   type RoomBase,
   type RoomCode,
+  type RoomSettings,
   type RoomState,
 } from '../domain/types';
 import { createFakeNetwork, type FakeNetwork, type LinkDelay } from '../transport/fakeTransport';
@@ -2045,6 +2047,93 @@ describe('session stores', () => {
       const { room } = host.getState();
       host.getState().undoJudgment(1);
       expect(host.getState().room).toBe(room);
+    });
+  });
+
+  describe('host options', () => {
+    const WRONG_ENDS: RoomSettings = { rebuzzRule: 'wrongEndsQuestion' };
+
+    function openHostWith(
+      network: FakeNetwork,
+      settings: RoomSettings = DEFAULT_ROOM_SETTINGS,
+    ): HostStore {
+      return createHostStore({
+        transport: network.createTransport(),
+        clock: deviceClock(0),
+        code: CODE,
+        createPlayerId: counterIds(),
+        settings,
+      });
+    }
+
+    it('opens the room with the settings it is given, and players see them', async () => {
+      const network = createFakeNetwork();
+      const host = openHostWith(network, WRONG_ENDS);
+      await settle(0);
+      expect(host.getState().room.settings).toEqual(WRONG_ENDS);
+      const ann = await enter(network, 'Ann');
+      expect(ann.getState().room?.settings).toEqual(WRONG_ENDS);
+    });
+
+    it('opens with the default rule when no settings are given', async () => {
+      const network = createFakeNetwork();
+      const host = openHostWith(network);
+      await settle(0);
+      expect(host.getState().room.settings).toEqual(DEFAULT_ROOM_SETTINGS);
+    });
+
+    it('scores a correct judgment with the multiplier it is given, and undo takes those points back', async () => {
+      const network = createFakeNetwork();
+      const host = openHost(network);
+      await settle(0);
+      const ann = await enter(network, 'Ann');
+      host.getState().arm();
+      await settle(100);
+      await winBuzz(host, ann);
+      const { opening } = host.getState().room;
+      host.getState().judge(opening, 'correct', 3);
+      await settle(100);
+      expect(scoresOf(ann.getState().room)).toEqual({ Ann: 3 });
+      expect(ann.getState().room).toMatchObject({
+        lastJudgment: { verdict: 'correct', points: 3 },
+      });
+
+      host.getState().undoJudgment(opening);
+      await settle(100);
+      expect(scoresOf(ann.getState().room)).toEqual({ Ann: 0 });
+    });
+
+    it('sends a score edit to the players', async () => {
+      const network = createFakeNetwork();
+      const host = openHost(network);
+      await settle(0);
+      const ann = await enter(network, 'Ann');
+      host.getState().editScore(idOf(host, 'Ann'), 7);
+      await settle(100);
+      expect(scoresOf(host.getState().room)).toEqual({ Ann: 7 });
+      expect(scoresOf(ann.getState().room)).toEqual({ Ann: 7 });
+    });
+
+    it('refuses an invalid multiplier and an invalid score edit, and keeps the question open', async () => {
+      const network = createFakeNetwork();
+      const host = openHost(network);
+      await settle(0);
+      const ann = await enter(network, 'Ann');
+      host.getState().arm();
+      await settle(100);
+      await winBuzz(host, ann);
+      const { opening } = host.getState().room;
+      for (const multiplier of [0, 4, 1.5]) {
+        host.getState().judge(opening, 'correct', multiplier as Multiplier);
+        expect(host.getState().room).toMatchObject({ phase: 'locked', opening });
+        expect(scoresOf(host.getState().room)).toEqual({ Ann: 0 });
+      }
+      for (const score of [-1, 1.5, 10_000]) {
+        host.getState().editScore(idOf(host, 'Ann'), score);
+        expect(scoresOf(host.getState().room)).toEqual({ Ann: 0 });
+      }
+      host.getState().judge(opening, 'correct', 2);
+      expect(scoresOf(host.getState().room)).toEqual({ Ann: 2 });
     });
   });
 
