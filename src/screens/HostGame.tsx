@@ -9,7 +9,7 @@ import { PlayerList } from './PlayerList';
 import { ruleText } from './ruleText';
 import { Standings } from './Standings';
 import { useKeptFocus } from './useKeptFocus';
-import { usePressGuard } from './usePressGuard';
+import { usePressGuard, type PressGuard } from './usePressGuard';
 
 type HostGameProps = { readonly store: HostStore; readonly joinUrl: string };
 
@@ -48,7 +48,12 @@ export function HostGame({ store, joinUrl }: HostGameProps) {
       </div>
       <div className="game-layout__standings">
         <p className="status-text">{`${room.players.length} of ${MAX_PLAYERS} players`}</p>
-        <Scores room={room} onRemove={actions.removePlayer} />
+        <Scores
+          room={room}
+          onRemove={actions.removePlayer}
+          onEditScore={actions.editScore}
+          guard={guard}
+        />
         <p className="status-text">{ruleText(room.settings.rebuzzRule)}</p>
       </div>
     </div>
@@ -58,9 +63,11 @@ export function HostGame({ store, joinUrl }: HostGameProps) {
 type ScoresProps = {
   readonly room: RoomState;
   readonly onRemove: (playerId: PlayerId) => void;
+  readonly onEditScore: (playerId: PlayerId, score: number) => void;
+  readonly guard: PressGuard;
 };
 
-function Scores({ room, onRemove }: ScoresProps) {
+function Scores({ room, onRemove, onEditScore, guard }: ScoresProps) {
   const standings = room.phase === 'over' ? room.standings : null;
   const entries = useMemo(() => standings ?? toStandings(room.players), [standings, room.players]);
   if (room.phase === 'idle' && !room.started) {
@@ -74,6 +81,7 @@ function Scores({ room, onRemove }: ScoresProps) {
       barred={barsInForce(room)}
       players={room.players}
       onRemove={room.phase === 'over' ? undefined : onRemove}
+      scoreEdit={room.phase === 'over' ? undefined : { guard, onEdit: onEditScore }}
     />
   );
 }

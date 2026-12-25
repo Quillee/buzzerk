@@ -469,7 +469,9 @@ test.describe('host layout with names of every width', () => {
     page.evaluate(async (sent) => {
       window.showHostRoom?.(sent);
       await new Promise((done) => requestAnimationFrame(done));
-      const buttons = [...document.querySelectorAll('button')].map((button) => {
+      const buttons = [
+        ...document.querySelectorAll<HTMLButtonElement>('.host-controls button'),
+      ].map((button) => {
         const { x, y, width, height } = button.getBoundingClientRect();
         return [button.innerText, { x, y, width, height }] as const;
       });

@@ -1,5 +1,11 @@
-import { useState, type ComponentProps } from 'react';
-import type { RoomState } from '../domain/types';
+import { useId, useState, type ComponentProps } from 'react';
+import {
+  MAX_SCORE,
+  MULTIPLIERS,
+  POINTS_PER_CORRECT,
+  type Multiplier,
+  type RoomState,
+} from '../domain/types';
 import type { HostState } from '../session/hostStore';
 import { ConfirmButton, GuardedButton, type Confirmation } from './GuardedButton';
 import { DOUBLE_CLICK_SETTLE_MS, type PressGuard } from './usePressGuard';
@@ -57,24 +63,7 @@ export function HostControls({ room, actions, guard }: HostControlsProps) {
     case 'locked':
       return (
         <>
-          <GuardedButton
-            guard={guard}
-            className="button--correct host-controls__correct"
-            onPress={() => {
-              actions.judge(room.opening, 'correct');
-            }}
-          >
-            Correct
-          </GuardedButton>
-          <GuardedButton
-            guard={guard}
-            className="button--incorrect host-controls__incorrect"
-            onPress={() => {
-              actions.judge(room.opening, 'incorrect');
-            }}
-          >
-            Incorrect
-          </GuardedButton>
+          <JudgeControls key={room.opening} room={room} actions={actions} guard={guard} />
           <MainButton guard={guard} onPress={actions.endQuestion}>
             End question
           </MainButton>
@@ -100,6 +89,65 @@ export function HostControls({ room, actions, guard }: HostControlsProps) {
       return unreachable;
     }
   }
+}
+
+type LockedRoom = Extract<RoomState, { phase: 'locked' }>;
+
+type JudgeControlsProps = Omit<HostControlsProps, 'room'> & { readonly room: LockedRoom };
+
+const passesCap = (score: number, multiplier: Multiplier) =>
+  score + multiplier * POINTS_PER_CORRECT > MAX_SCORE;
+
+function JudgeControls({ room, actions, guard }: JudgeControlsProps) {
+  const [multiplier, setMultiplier] = useState<Multiplier>(1);
+  const reasonId = useId();
+  const winner = room.players.find((player) => player.id === room.winnerId);
+  const isCapped = winner !== undefined && passesCap(winner.score, multiplier);
+  return (
+    <div className="host-controls__judge">
+      <GuardedButton
+        guard={guard}
+        className="button--correct host-controls__correct"
+        disabled={isCapped}
+        describedBy={isCapped ? reasonId : undefined}
+        onPress={() => {
+          actions.judge(room.opening, 'correct', multiplier);
+        }}
+      >
+        {multiplier === 1 ? 'Correct' : `Correct ${multiplier}x`}
+      </GuardedButton>
+      <div role="radiogroup" aria-label="Points multiplier" className="multiplier-chips">
+        {MULTIPLIERS.map((value) => (
+          <label key={value} className="multiplier-chip">
+            <input
+              type="radio"
+              name="multiplier"
+              className="multiplier-chip__input"
+              checked={multiplier === value}
+              onChange={() => {
+                setMultiplier(value);
+              }}
+            />
+            <span className="multiplier-chip__label">{`${value}x`}</span>
+          </label>
+        ))}
+      </div>
+      <GuardedButton
+        guard={guard}
+        className="button--incorrect host-controls__incorrect"
+        onPress={() => {
+          actions.judge(room.opening, 'incorrect');
+        }}
+      >
+        Incorrect
+      </GuardedButton>
+      {isCapped ? (
+        <p id={reasonId} className="host-controls__reason">
+          {`Scores stop at ${MAX_SCORE}. Choose a lower multiplier or edit the score.`}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 function ArmButton({ room, actions, guard }: HostControlsProps) {

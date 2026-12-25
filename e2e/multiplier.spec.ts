@@ -1,0 +1,78 @@
+import { expect, test } from '@playwright/test';
+import {
+  buzz,
+  closeContexts,
+  control,
+  DOUBLE_CLICK_SETTLED_MS,
+  hostRoom,
+  joinPlayer,
+  joinPlayers,
+  press,
+} from './game';
+
+const ROSTER_SIZE = 12;
+const ROSTER_TIMEOUT_MS = 90_000;
+const WIDE = { width: 1280, height: 720 };
+
+test.afterEach(closeContexts);
+
+test('a 3x correct answer and a score edit show on the player screen', async ({ browser }) => {
+  const { host, code } = await hostRoom(browser, { viewport: WIDE });
+  const ada = await joinPlayer(browser, code, 'Ada');
+
+  await press(host, 'Arm buzzer');
+  await buzz(ada);
+  await expect(ada.getByText("You're up!")).toBeVisible();
+  await host.getByRole('radio', { name: '3x' }).check({ force: true });
+  await press(host, 'Correct 3x');
+  await expect(ada.getByText('Your score: 3')).toBeVisible();
+
+  await host.getByRole('button', { name: "Edit Ada's score" }).click();
+  await host.getByRole('textbox', { name: "Ada's score" }).fill('12');
+  await host.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
+  await control(host, "Set Ada's score").click();
+  await expect(ada.getByText('Your score: 12')).toBeVisible();
+  await expect(host.getByRole('button', { name: "Edit Ada's score" })).toContainText('12');
+});
+
+test('the chips come back at 1x for the next question', async ({ browser }) => {
+  const { host, code } = await hostRoom(browser, { viewport: WIDE });
+  const ada = await joinPlayer(browser, code, 'Ada');
+
+  await press(host, 'Arm buzzer');
+  await buzz(ada);
+  await host.getByRole('radio', { name: '2x' }).check({ force: true });
+  await press(host, 'Incorrect');
+  await press(host, 'Arm buzzer');
+  await buzz(ada);
+
+  await expect(host.getByRole('radio', { name: '1x' })).toBeChecked();
+  await expect(control(host, 'Correct')).toBeVisible();
+});
+
+test('12 players at 1280x720 keep the chips and Correct on screen without scrolling', async ({
+  browser,
+}) => {
+  test.setTimeout(ROSTER_TIMEOUT_MS);
+  const { host, code } = await hostRoom(browser, { viewport: WIDE });
+  const names = Array.from(
+    { length: ROSTER_SIZE },
+    (_, index) => `${'W'.repeat(18)}${String(index + 1).padStart(2, '0')}`,
+  );
+  const players = await joinPlayers(browser, code, names);
+
+  await press(host, 'Arm buzzer');
+  const [first] = players;
+  if (first === undefined) throw new Error('No player joined');
+  await buzz(first);
+
+  for (const chip of ['1x', '2x', '3x']) {
+    await expect(host.getByRole('radio', { name: chip })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(control(host, 'Correct')).toBeInViewport({ ratio: 1 });
+  await expect(control(host, 'Incorrect')).toBeInViewport({ ratio: 1 });
+  const overflow = await host.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});

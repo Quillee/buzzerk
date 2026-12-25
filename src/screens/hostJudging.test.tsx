@@ -1,0 +1,381 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reduceRoom } from '../domain/reducer';
+import {
+  MAX_SCORE,
+  MULTIPLIERS,
+  type Judgment,
+  type PlayerId,
+  type RoomState,
+} from '../domain/types';
+import { armedRoom, createFakeHostStore, idleRoom, lockedRoom, player } from './fakeStores';
+import { CONFIRM_EXPIRES_MS } from './GuardedButton';
+import { HostScreen } from './HostScreen';
+import { ScreenFocusProvider } from './ScreenHeading';
+import { DOUBLE_CLICK_SETTLE_MS, PRESS_SETTLE_MS } from './usePressGuard';
+
+const withBase = (room: RoomState, base: Partial<RoomState>): RoomState =>
+  ({ ...room, ...base }) as RoomState;
+
+const ada = player('a', 'Ada', 5);
+const ben = player('b', 'Ben', 2);
+const locked = (opening = 1, players = [ada, ben]) =>
+  withBase(lockedRoom(players, 'a'), { opening });
+const judgment = (verdict: Judgment['verdict'], points: number): Judgment => ({
+  playerId: 'a' as PlayerId,
+  verdict,
+  points,
+});
+
+function renderHost(room: RoomState) {
+  const store = createFakeHostStore({ status: 'open', room });
+  const utils = render(
+    <ScreenFocusProvider>
+      <HostScreen store={store} joinUrl="https://example.test/join" onRestart={vi.fn()} />
+    </ScreenFocusProvider>,
+  );
+  const show = (next: RoomState) => {
+    act(() => store.setState({ room: next }));
+  };
+  return { actions: store.getState(), show, ...utils };
+}
+
+const wait = (ms: number) => {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+};
+const press = (element: HTMLElement) => {
+  fireEvent.pointerDown(element);
+  fireEvent.click(element, { detail: 1 });
+};
+const settledPress = (name: string | RegExp) => {
+  wait(DOUBLE_CLICK_SETTLE_MS);
+  press(screen.getByRole('button', { name }));
+};
+const chip = (name: string) => screen.getByRole('radio', { name });
+const chooseChip = (name: string) => {
+  fireEvent.click(chip(name));
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('multiplier chips', () => {
+  it('shows 1x, 2x and 3x as a named radio group with 1x chosen, only while locked', () => {
+    renderHost(locked());
+
+    const group = screen.getByRole('radiogroup', { name: 'Points multiplier' });
+    expect(within(group).getAllByRole('radio')).toHaveLength(3);
+    expect(chip('1x')).toBeChecked();
+    expect(chip('2x')).not.toBeChecked();
+    expect(chip('3x')).not.toBeChecked();
+  });
+
+  it.each([
+    ['armed', armedRoom([ada, ben])],
+    ['idle between questions', withBase(idleRoom([ada, ben]), { started: true, opening: 1 })],
+  ])('shows no chips while %s', (_, room) => {
+    renderHost(room);
+
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+  });
+
+  it.each([
+    ['1x', 1],
+    ['2x', 2],
+    ['3x', 3],
+  ])('sends the chosen %s to judge with Correct for the opening on screen', (name, multiplier) => {
+    const { actions } = renderHost(locked(4));
+
+    chooseChip(name);
+    settledPress(multiplier === 1 ? 'Correct' : `Correct ${name}`);
+
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(4, 'correct', multiplier);
+  });
+
+  it('names the multiplier on Correct once it is above 1x', () => {
+    renderHost(locked());
+
+    expect(screen.getByRole('button', { name: 'Correct' })).toBeVisible();
+    chooseChip('3x');
+    expect(screen.getByRole('button', { name: 'Correct 3x' })).toBeVisible();
+    chooseChip('1x');
+    expect(screen.getByRole('button', { name: 'Correct' })).toBeVisible();
+  });
+
+  it('never gives a multiplier to Incorrect', () => {
+    const { actions } = renderHost(locked());
+
+    chooseChip('3x');
+    settledPress('Incorrect');
+
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(1, 'incorrect');
+  });
+
+  it('does not count a chip press as a press on Correct', () => {
+    const { actions } = renderHost(locked());
+
+    wait(PRESS_SETTLE_MS);
+    press(chip('2x'));
+
+    expect(actions.judge).not.toHaveBeenCalled();
+  });
+
+  it('returns to 1x when the next question opens', () => {
+    const { actions, show } = renderHost(locked(1));
+    chooseChip('3x');
+
+    show(withBase(armedRoom([ada, ben]), { opening: 2 }));
+    show(locked(2));
+
+    expect(chip('1x')).toBeChecked();
+    settledPress('Correct');
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(2, 'correct', 1);
+  });
+
+  it('returns to 1x for a re-buzz after a wrong answer', () => {
+    const { actions, show } = renderHost(locked(1));
+    chooseChip('3x');
+
+    show(
+      withBase(armedRoom([ada, ben]), {
+        opening: 2,
+        barred: [{ playerId: 'a' as PlayerId, reason: 'incorrect' }],
+        lastJudgment: judgment('incorrect', 0),
+      }),
+    );
+    show(withBase(lockedRoom([ada, ben], 'b'), { opening: 2 }));
+
+    expect(chip('1x')).toBeChecked();
+    settledPress('Correct');
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(2, 'correct', 1);
+  });
+
+  it('returns to 1x when the same opening is locked again after an undo', () => {
+    const { actions, show } = renderHost(locked(3));
+    chooseChip('2x');
+
+    show(
+      withBase(idleRoom([player('a', 'Ada', 7), ben]), {
+        started: true,
+        opening: 3,
+        lastJudgment: judgment('correct', 2),
+      }),
+    );
+    show(withBase(idleRoom([ada, ben]), { started: true, opening: 3 }));
+    show(locked(3));
+
+    expect(chip('1x')).toBeChecked();
+    settledPress('Correct');
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(3, 'correct', 1);
+  });
+
+  it('starts at 1x when the host screen is rebuilt on a restored locked room', () => {
+    const first = renderHost(locked(3));
+    chooseChip('3x');
+    expect(chip('3x')).toBeChecked();
+    first.unmount();
+
+    const { actions } = renderHost(locked(3));
+
+    expect(chip('1x')).toBeChecked();
+    settledPress('Correct');
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(3, 'correct', 1);
+  });
+
+  it('starts at 1x for another winner on a new opening', () => {
+    const { show } = renderHost(locked(2));
+    chooseChip('2x');
+
+    show(withBase(lockedRoom([ada, ben], 'b'), { opening: 3 }));
+
+    expect(chip('1x')).toBeChecked();
+  });
+});
+
+describe('score cap', () => {
+  const nearCap = (score: number) => locked(1, [player('a', 'Ada', score), ben]);
+
+  it.each([
+    [MAX_SCORE - 3, '3x', false],
+    [MAX_SCORE - 2, '3x', true],
+    [MAX_SCORE - 1, '1x', false],
+    [MAX_SCORE - 1, '2x', true],
+    [MAX_SCORE, '1x', true],
+  ])('with %i points, Correct at %s is disabled: %s', (score, name, isDisabled) => {
+    renderHost(nearCap(score));
+
+    chooseChip(name);
+
+    expect(screen.getByRole('button', { name: /^Correct/ }).hasAttribute('disabled')).toBe(
+      isDisabled,
+    );
+  });
+
+  it('says why Correct is disabled and a lower chip clears it', () => {
+    renderHost(nearCap(MAX_SCORE - 2));
+
+    chooseChip('3x');
+
+    const correct = screen.getByRole('button', { name: 'Correct 3x' });
+    expect(correct).toBeDisabled();
+    expect(correct).toHaveAccessibleDescription(/9999/);
+    expect(screen.getByText(/9999/)).toBeVisible();
+    chooseChip('2x');
+    expect(screen.getByRole('button', { name: 'Correct 2x' })).toBeEnabled();
+    expect(screen.queryByText(/9999/)).toBeNull();
+  });
+
+  it('does not judge a disabled Correct, and Incorrect still works', () => {
+    const { actions } = renderHost(nearCap(MAX_SCORE));
+
+    wait(DOUBLE_CLICK_SETTLE_MS);
+    press(screen.getByRole('button', { name: 'Correct' }));
+    expect(actions.judge).not.toHaveBeenCalled();
+    settledPress('Incorrect');
+    expect(actions.judge).toHaveBeenCalledExactlyOnceWith(1, 'incorrect');
+  });
+
+  it('agrees with the reducer at every score near the cap and every multiplier', () => {
+    for (let score = MAX_SCORE - 4; score <= MAX_SCORE; score += 1) {
+      for (const multiplier of MULTIPLIERS) {
+        const room = withBase(lockedRoom([player('a', 'Ada', score), ben], 'a'), { opening: 1 });
+        const judged = reduceRoom(room, {
+          type: 'judged',
+          opening: 1,
+          verdict: 'correct',
+          multiplier,
+          at: 0,
+        });
+        const { unmount } = renderHost(room);
+        chooseChip(`${multiplier}x`);
+        const isDisabled = screen
+          .getByRole('button', { name: /^Correct/ })
+          .hasAttribute('disabled');
+        unmount();
+        expect(isDisabled, `${score} at ${multiplier}x`).toBe(judged === room);
+      }
+    }
+  });
+});
+
+describe('score edit', () => {
+  const started = (players = [ada, ben]) =>
+    withBase(idleRoom(players), { started: true, opening: 1 });
+  const editButton = (name: string) => screen.getByRole('button', { name: `Edit ${name}'s score` });
+  const field = () => screen.getByRole('textbox', { name: /score/i });
+
+  it.each([
+    ['between questions', started()],
+    ['armed', armedRoom([ada, ben])],
+    ['locked', locked()],
+  ])('offers a score control for every player while %s', (_, room) => {
+    renderHost(room);
+
+    expect(editButton('Ada')).toHaveTextContent('5');
+    expect(editButton('Ben')).toHaveTextContent('2');
+  });
+
+  it('offers no edit once the game is over', () => {
+    renderHost({
+      ...started(),
+      phase: 'over',
+      standings: [{ playerId: 'a' as PlayerId, name: 'Ada', score: 5 }],
+    } as RoomState);
+
+    expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
+  });
+
+  it('asks for a number and a confirm press, then sets the score', () => {
+    const { actions } = renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.change(field(), { target: { value: '12' } });
+    expect(actions.editScore).not.toHaveBeenCalled();
+    expect(screen.getByText(/cannot be undone/i)).toBeVisible();
+
+    settledPress("Set Ada's score");
+
+    expect(actions.editScore).toHaveBeenCalledExactlyOnceWith('a', 12);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('cancels without editing', () => {
+    const { actions } = renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.change(field(), { target: { value: '12' } });
+    press(screen.getByRole('button', { name: "Cancel editing Ada's score" }));
+
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(editButton('Ada')).toBeVisible();
+    wait(CONFIRM_EXPIRES_MS);
+    expect(actions.editScore).not.toHaveBeenCalled();
+  });
+
+  it('cancels with Escape', () => {
+    renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.keyDown(field(), { key: 'Escape' });
+
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('starts from the current score and ignores a confirm press made too soon', () => {
+    const { actions } = renderHost(started());
+
+    press(editButton('Ada'));
+    expect(field()).toHaveValue('5');
+    fireEvent.change(field(), { target: { value: '9' } });
+    press(screen.getByRole('button', { name: "Set Ada's score" }));
+
+    expect(actions.editScore).not.toHaveBeenCalled();
+  });
+
+  it.each(['', ' ', '-1', '1.5', '1e2', 'abc', '10000', '99999', '0x10', '+5', '٣'])(
+    'refuses %j and says what is allowed',
+    (value) => {
+      const { actions } = renderHost(started());
+
+      press(editButton('Ada'));
+      fireEvent.change(field(), { target: { value } });
+      settledPress("Set Ada's score");
+
+      expect(actions.editScore).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('whole number from 0 to 9999');
+      expect(field()).toBeVisible();
+    },
+  );
+
+  it.each([
+    ['0', 0],
+    ['9999', 9999],
+    ['007', 7],
+  ])('accepts %j', (value, score) => {
+    const { actions } = renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.change(field(), { target: { value } });
+    settledPress("Set Ada's score");
+
+    expect(actions.editScore).toHaveBeenCalledExactlyOnceWith('a', score);
+  });
+
+  it('leaves the chip as it was when a score is edited during a question', () => {
+    const { actions } = renderHost(locked());
+    chooseChip('2x');
+
+    press(editButton('Ben'));
+    fireEvent.change(field(), { target: { value: '8' } });
+    settledPress("Set Ben's score");
+
+    expect(actions.editScore).toHaveBeenCalledExactlyOnceWith('b', 8);
+    expect(chip('2x')).toBeChecked();
+  });
+});

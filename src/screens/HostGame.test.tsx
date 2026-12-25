@@ -55,7 +55,11 @@ function renderHost(room: RoomState) {
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
-const buttonNames = () => screen.getAllByRole('button').map((element) => element.textContent);
+const buttonNames = () =>
+  screen
+    .getAllByRole('button')
+    .filter((element) => element.closest('.host-controls') !== null)
+    .map((element) => element.textContent);
 const status = () => screen.getByRole('region', { name: 'Game status' });
 const wait = (ms: number) => {
   act(() => {
@@ -227,7 +231,7 @@ describe('host actions', () => {
     press(button('Correct'));
     press(button('Incorrect'));
     expect(vi.mocked(actions.judge).mock.calls).toEqual([
-      [4, 'correct'],
+      [4, 'correct', 1],
       [4, 'incorrect'],
     ]);
 
@@ -239,7 +243,7 @@ describe('host actions', () => {
     show(withBase(lockedRoom(everyone, 'a'), { opening: 5 }));
     wait(PRESS_SETTLE_MS);
     press(button('Correct'));
-    expect(actions.judge).toHaveBeenLastCalledWith(5, 'correct');
+    expect(actions.judge).toHaveBeenLastCalledWith(5, 'correct', 1);
   });
 
   it('sends the opening on screen when the room has moved on without a render', () => {

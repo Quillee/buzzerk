@@ -3,6 +3,8 @@ import { rankStandings } from '../domain/ranking';
 import type { Barred, Player, PlayerId, Standing } from '../domain/types';
 import { pointsUnit } from './pointsText';
 import { RemovePlayerControl } from './RemovePlayerControl';
+import { ScoreEditControl } from './ScoreEditControl';
+import type { PressGuard } from './usePressGuard';
 
 type StandingsProps = {
   readonly label: string;
@@ -12,6 +14,10 @@ type StandingsProps = {
   // Where a player is away, the row says so; the host may also remove them.
   readonly players?: readonly Player[];
   readonly onRemove?: ((playerId: PlayerId) => void) | undefined;
+  // The host taps a score to set it by hand.
+  readonly scoreEdit?:
+    | { readonly guard: PressGuard; readonly onEdit: (playerId: PlayerId, score: number) => void }
+    | undefined;
 };
 
 export function Standings({
@@ -21,6 +27,7 @@ export function Standings({
   barred = [],
   players = [],
   onRemove,
+  scoreEdit,
 }: StandingsProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [isCutOff, setIsCutOff] = useState(false);
@@ -71,10 +78,21 @@ export function Standings({
                 }}
               />
             ) : null}
-            <span className="standings__score">
-              {score}
-              <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
-            </span>
+            {scoreEdit === undefined ? (
+              <span className="standings__score">
+                {score}
+                <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
+              </span>
+            ) : (
+              <ScoreEditControl
+                name={name}
+                score={score}
+                guard={scoreEdit.guard}
+                onConfirm={(next) => {
+                  scoreEdit.onEdit(playerId, next);
+                }}
+              />
+            )}
           </li>
         );
       })}

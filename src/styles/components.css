@@ -346,19 +346,106 @@
   gap: var(--space-3);
 }
 
-.host-controls__correct {
-  grid-area: 1 / 1;
-  margin-right: var(--space-3);
+.host-controls__judge {
+  display: flex;
+  grid-area: 1 / 1 / 2 / -1;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
 }
 
+.host-controls__correct,
 .host-controls__incorrect {
-  grid-area: 1 / 2;
-  margin-left: var(--space-3);
+  flex: 1 1 0;
 }
 
 .host-controls__correct,
 .host-controls__incorrect {
   width: auto;
+  min-width: 0;
+}
+
+.host-controls__reason {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.multiplier-chips {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  margin-inline: var(--space-2);
+}
+
+.multiplier-chip {
+  position: relative;
+  display: flex;
+}
+
+.multiplier-chip__input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.multiplier-chip__label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 2.5rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+}
+
+.multiplier-chip__input:checked + .multiplier-chip__label {
+  border-color: var(--color-accent-win);
+  background: var(--color-accent-win);
+}
+
+.multiplier-chip__input:focus-visible + .multiplier-chip__label {
+  outline: 2px solid var(--color-state-armed);
+  outline-offset: 2px;
+}
+
+.standings__score--edit {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin-block: calc(-1 * var(--space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.standings__row:has(.score-edit) {
+  flex-wrap: wrap;
+}
+
+.score-edit__field {
+  box-sizing: border-box;
+  width: 6ch;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: 1.25rem;
+}
+
+.score-edit__error {
+  flex: 1 0 100%;
+  color: var(--color-state-armed);
 }
 
 .host-controls__main {

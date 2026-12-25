@@ -7,6 +7,7 @@ type GuardedButtonProps = PressRules & {
   readonly guard: PressGuard;
   readonly className: string;
   readonly disabled?: boolean;
+  readonly describedBy?: string | undefined;
   readonly onPress: () => void;
   readonly children: ReactNode;
 };
@@ -19,6 +20,7 @@ export function GuardedButton({
   guard,
   className,
   disabled = false,
+  describedBy,
   settleMs,
   place,
   onPress,
@@ -29,6 +31,7 @@ export function GuardedButton({
       type="button"
       className={`button ${className}`}
       disabled={disabled}
+      aria-describedby={describedBy}
       onKeyDown={ignoreHeldEnter}
       onClick={(event) => {
         if (guard.accepts(event, { settleMs, place })) onPress();
