@@ -5,8 +5,14 @@ import '../src/styles/index.css';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createStore } from 'zustand/vanilla';
-import { DEFAULT_ROOM_SETTINGS, type RoomCode, type RoomState } from '../src/domain/types';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  type PlayerId,
+  type RoomCode,
+  type RoomState,
+} from '../src/domain/types';
 import { HostScreen } from '../src/screens/HostScreen';
+import { Standings as LiveStandings } from '../src/screens/Standings';
 import type { HostPersistence, HostState } from '../src/session/hostStore';
 import { createFakeSound } from '../src/app/fakeSound';
 import { STATE_VIEWS } from './states';
@@ -71,6 +77,7 @@ type BuzzerStateProps = {
 function BuzzerState({ status, buzzer, children }: BuzzerStateProps) {
   return (
     <main className="screen screen--buzzer">
+      <h1 className="visually-hidden">Buzzer</h1>
       <div className="buzzer-status">{status}</div>
       <button type="button" className={`buzzer ${buzzer}`}>
         Buzz
@@ -132,6 +139,13 @@ function HostGameView() {
   );
 }
 
+const WAITING_ENTRIES = ROWS.map((row, index) => ({
+  playerId: `row${index}` as PlayerId,
+  name: row.name,
+  score: row.score,
+}));
+const WAITING_OWN_ID = `row${ROWS.findIndex((row) => row.own === true)}` as PlayerId;
+
 const ignore = () => undefined;
 const hostStore = createStore<HostState>()(() => ({
   status: 'open',
@@ -173,7 +187,7 @@ const VIEWS: Readonly<Record<string, () => ReactNode>> = {
       status={<p className="status-text">Waiting for the host</p>}
       buzzer="buzzer--waiting"
     >
-      <Standings />
+      <LiveStandings label="Standings" entries={WAITING_ENTRIES} ownId={WAITING_OWN_ID} />
     </BuzzerState>
   ),
   won: () => (

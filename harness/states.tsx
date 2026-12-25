@@ -157,10 +157,13 @@ export const STATE_VIEWS: Readonly<Record<string, () => ReactNode>> = {
         room: IDLE_ROOM,
       }),
     ),
+  'host-opening': () =>
+    hostScreen(hostStore({ status: 'opening', error: null, persistence: 'off', room: IDLE_ROOM })),
   'host-closed': () =>
     hostScreen(hostStore({ status: 'closed', error: null, persistence: 'off', room: IDLE_ROOM })),
   'host-closed-over': () =>
     hostScreen(hostStore({ status: 'closed', error: null, persistence: 'off', room: OVER_ROOM })),
+  joining: () => playerScreen(playerStore({ status: 'connecting' })),
   reconnecting: () => playerScreen(playerStore({ status: 'reconnecting', reason: 'reconnecting' })),
   'reconnect-notice': () =>
     playerScreen(
