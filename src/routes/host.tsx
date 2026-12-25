@@ -12,7 +12,7 @@ export const Route = createFileRoute('/host')({
 });
 
 function HostRoute() {
-  const { transport, recovery } = Route.useRouteContext();
+  const { transport, recovery, sound } = Route.useRouteContext();
   const session = useHostSession(transport, recovery);
   switch (session.kind) {
     case 'opening':
@@ -38,7 +38,14 @@ function HostRoute() {
       );
     case 'hosting': {
       const joinUrl = buildJoinUrl(window.location.host, import.meta.env.BASE_URL);
-      return <HostScreen store={session.store} joinUrl={joinUrl} onRestart={session.restart} />;
+      return (
+        <HostScreen
+          store={session.store}
+          joinUrl={joinUrl}
+          onRestart={session.restart}
+          sound={sound}
+        />
+      );
     }
     default: {
       const unreachable: never = session;

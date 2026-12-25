@@ -3,6 +3,8 @@ import { useStore } from 'zustand';
 import { toStandings } from '../domain/ranking';
 import { MAX_PLAYERS, type Barred, type PlayerId, type RoomState } from '../domain/types';
 import type { HostStore } from '../session/hostStore';
+import type { MuteStore } from '../sound/muteStore';
+import { MuteChip } from '../sound/MuteChip';
 import { HostControls } from './HostControls';
 import { HostStatus } from './HostStatus';
 import { PlayerList } from './PlayerList';
@@ -11,9 +13,13 @@ import { Standings } from './Standings';
 import { useKeptFocus } from './useKeptFocus';
 import { usePressGuard, type PressGuard } from './usePressGuard';
 
-type HostGameProps = { readonly store: HostStore; readonly joinUrl: string };
+type HostGameProps = {
+  readonly store: HostStore;
+  readonly joinUrl: string;
+  readonly mute: MuteStore;
+};
 
-export function HostGame({ store, joinUrl }: HostGameProps) {
+export function HostGame({ store, joinUrl, mute }: HostGameProps) {
   const actions = useStore(store);
   const { room } = actions;
   const stage = `${room.phase}-${room.opening}`;
@@ -47,7 +53,10 @@ export function HostGame({ store, joinUrl }: HostGameProps) {
         </div>
       </div>
       <div className="game-layout__standings">
-        <p className="status-text">{`${room.players.length} of ${MAX_PLAYERS} players`}</p>
+        <div className="host-game__count">
+          <p className="status-text">{`${room.players.length} of ${MAX_PLAYERS} players`}</p>
+          <MuteChip mute={mute} />
+        </div>
         <Scores
           room={room}
           onRemove={actions.removePlayer}

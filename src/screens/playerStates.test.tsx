@@ -12,6 +12,7 @@ import {
 import type { PlayerState } from '../session/playerStore';
 import { PlayerScreen } from './PlayerScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
+import { createFakeSound } from '../app/fakeSound';
 
 const me = player('m', 'Mia', 2);
 const ann = player('a', 'Ann', 1);
@@ -29,7 +30,7 @@ function show(room: RoomState, data: Parameters<typeof createFakePlayerStore>[0]
   const store = createFakePlayerStore({ status: 'connected', playerId: me.id, room, ...data });
   const utils = render(
     <ScreenFocusProvider>
-      <PlayerScreen store={store} />
+      <PlayerScreen sound={createFakeSound()} store={store} />
     </ScreenFocusProvider>,
   );
   const update = (next: Partial<PlayerState>) => act(() => store.setState(next));

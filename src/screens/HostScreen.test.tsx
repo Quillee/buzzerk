@@ -12,6 +12,7 @@ import {
   player,
 } from './fakeStores';
 import { DOUBLE_CLICK_SETTLE_MS } from './usePressGuard';
+import { createFakeSound } from '../app/fakeSound';
 
 const JOIN_URL = 'https://example.test/buzzerk/join/ABCD';
 const alice = player('a', 'Alice');
@@ -19,7 +20,9 @@ const bob = player('b', 'Bob');
 
 function renderHost(state: Parameters<typeof createFakeHostStore>[0], onRestart = vi.fn()) {
   const store = createFakeHostStore(state);
-  const utils = render(<HostScreen store={store} joinUrl={JOIN_URL} onRestart={onRestart} />);
+  const utils = render(
+    <HostScreen sound={createFakeSound()} store={store} joinUrl={JOIN_URL} onRestart={onRestart} />,
+  );
   return { store, onRestart, ...utils };
 }
 

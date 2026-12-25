@@ -14,6 +14,7 @@ import { CONFIRM_EXPIRES_MS } from './GuardedButton';
 import { HostScreen } from './HostScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
 import { DOUBLE_CLICK_SETTLE_MS, PRESS_SETTLE_MS } from './usePressGuard';
+import { createFakeSound } from '../app/fakeSound';
 
 const ada = player('a', 'Ada', 2);
 const ben = player('b', 'Ben', 1);
@@ -45,7 +46,12 @@ function renderHost(room: RoomState) {
   const store = createFakeHostStore({ status: 'open', room });
   const utils = render(
     <ScreenFocusProvider>
-      <HostScreen store={store} joinUrl="https://example.test/join" onRestart={vi.fn()} />
+      <HostScreen
+        sound={createFakeSound()}
+        store={store}
+        joinUrl="https://example.test/join"
+        onRestart={vi.fn()}
+      />
     </ScreenFocusProvider>,
   );
   const show = (next: RoomState) => {

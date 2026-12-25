@@ -19,7 +19,7 @@ export const Route = createFileRoute('/join')({
 });
 
 function JoinRoute() {
-  const { transport, recovery } = Route.useRouteContext();
+  const { transport, recovery, sound } = Route.useRouteContext();
   const { code } = Route.useSearch();
   const store = usePlayerSession(transport, recovery);
   if (store === null) return null;
@@ -28,6 +28,7 @@ function JoinRoute() {
       store={store}
       initialCode={code}
       now={recovery.kind === 'on' ? recovery.clock : undefined}
+      sound={sound}
     />
   );
 }

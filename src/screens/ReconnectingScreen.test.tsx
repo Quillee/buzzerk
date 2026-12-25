@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReconnectingScreen } from './ReconnectingScreen';
+import { createFakeSound } from '../app/fakeSound';
 
 function renderReconnecting(
   props: Partial<Parameters<typeof ReconnectingScreen>[0]> & { readonly now?: () => number } = {},
@@ -10,6 +11,7 @@ function renderReconnecting(
   const now = props.now ?? (() => 0);
   render(
     <ReconnectingScreen
+      mute={createFakeSound().mute}
       reason="reconnecting"
       graceEndsAt={null}
       now={now}

@@ -3,6 +3,7 @@ import type { ProofCrypto, SecureRandom } from '../recovery/ports';
 import type { PlayerSeats } from '../recovery/savedSessions';
 import type { Clock } from '../session/clock';
 import type { HostRecovery } from '../session/hostRecovery';
+import type { AppSound } from './sound';
 
 export type Timers = {
   readonly setTimeout: (run: () => void, ms: number) => unknown;
@@ -30,4 +31,5 @@ export const RECOVERY_OFF: RecoveryOff = { kind: 'off' };
 export type AppContext = {
   readonly transport: Transport;
   readonly recovery: AppRecovery;
+  readonly sound: AppSound;
 };

@@ -10,6 +10,7 @@ import type { RoomCode } from '../src/domain/types';
 import { PlayerScreen } from '../src/screens/PlayerScreen';
 import { ScreenFocusProvider } from '../src/screens/ScreenHeading';
 import { createPlayerStore } from '../src/session/playerStore';
+import { createFakeSound } from '../src/app/fakeSound';
 
 // The real player screen and store, with the test playing the host.
 declare global {
@@ -59,7 +60,7 @@ if (!rootElement) {
 const store = createPlayerStore({ transport, clock: () => performance.now() });
 createRoot(rootElement).render(
   <ScreenFocusProvider>
-    <PlayerScreen store={store} />
+    <PlayerScreen sound={createFakeSound()} store={store} />
   </ScreenFocusProvider>,
 );
 void store.getState().join('WXYZ' as RoomCode, 'Me');

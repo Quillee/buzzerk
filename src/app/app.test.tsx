@@ -14,6 +14,7 @@ import { createPlayerStore } from '../session/playerStore';
 import { createFakeNetwork } from '../transport/fakeTransport';
 import { RECOVERY_OFF } from './context';
 import { createAppRouter } from './createAppRouter';
+import { createFakeSound } from './fakeSound';
 
 vi.mock('../domain/roomCode', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../domain/roomCode')>();
@@ -26,7 +27,7 @@ const WXYZ = 'WXYZ' as RoomCode;
 function renderApp(path: string, transport: Transport) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({
-    context: { transport, recovery: RECOVERY_OFF },
+    context: { transport, recovery: RECOVERY_OFF, sound: createFakeSound() },
     history,
     basepath: '/',
   });

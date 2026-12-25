@@ -8,6 +8,7 @@ import { createStore } from 'zustand/vanilla';
 import { DEFAULT_ROOM_SETTINGS, type RoomCode, type RoomState } from '../src/domain/types';
 import { HostScreen } from '../src/screens/HostScreen';
 import type { HostState } from '../src/session/hostStore';
+import { createFakeSound } from '../src/app/fakeSound';
 
 declare global {
   interface Window {
@@ -120,7 +121,12 @@ function HostView() {
 // The real host screen, with the test choosing the room it shows.
 function HostGameView() {
   return (
-    <HostScreen store={hostStore} joinUrl="https://example.com/buzzerk/join" onRestart={ignore} />
+    <HostScreen
+      sound={createFakeSound()}
+      store={hostStore}
+      joinUrl="https://example.com/buzzerk/join"
+      onRestart={ignore}
+    />
   );
 }
 

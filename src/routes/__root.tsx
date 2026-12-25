@@ -1,6 +1,7 @@
 import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router';
 import type { AppContext } from '../app/context';
 import { ScreenFocusProvider, ScreenHeading } from '../screens/ScreenHeading';
+import { useUnlockOnTap } from '../sound/useUnlockOnTap';
 
 export const Route = createRootRouteWithContext<AppContext>()({
   component: RootComponent,
@@ -8,6 +9,8 @@ export const Route = createRootRouteWithContext<AppContext>()({
 });
 
 function RootComponent() {
+  const { sound } = Route.useRouteContext();
+  useUnlockOnTap(sound.engine);
   return (
     <ScreenFocusProvider>
       <Outlet />

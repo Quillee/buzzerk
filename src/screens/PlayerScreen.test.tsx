@@ -5,11 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { PlayerScreen } from './PlayerScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
 import { armedRoom, createFakePlayerStore, idleRoom, player } from './fakeStores';
+import { createFakeSound } from '../app/fakeSound';
 
 describe('PlayerScreen', () => {
   it('shows the join form while idle', () => {
     const store = createFakePlayerStore();
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     expect(screen.getByLabelText('Room code')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Join room' })).toBeInTheDocument();
@@ -17,7 +18,7 @@ describe('PlayerScreen', () => {
 
   it('prefills the room code from initialCode', () => {
     const store = createFakePlayerStore();
-    render(<PlayerScreen store={store} initialCode="WXYZ" />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} initialCode="WXYZ" />);
 
     expect(screen.getByLabelText('Room code')).toHaveValue('WXYZ');
   });
@@ -29,7 +30,7 @@ describe('PlayerScreen', () => {
       playerId: alice.id,
       room: idleRoom([alice]),
     });
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     expect(screen.getByRole('button', { name: 'Buzz' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Room code')).not.toBeInTheDocument();
@@ -38,7 +39,7 @@ describe('PlayerScreen', () => {
   it('shows host disconnected and closes the store on leave', async () => {
     const user = userEvent.setup();
     const store = createFakePlayerStore({ status: 'hostGone' });
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     expect(screen.getByRole('heading', { name: 'Host disconnected' })).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 650));
@@ -50,7 +51,7 @@ describe('PlayerScreen', () => {
   it('keeps the same join form mounted through idle, connecting and failed', async () => {
     const user = userEvent.setup();
     const store = createFakePlayerStore();
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     const input = screen.getByLabelText('Room code');
     await user.type(input, 'ABCD');
@@ -67,7 +68,7 @@ describe('PlayerScreen', () => {
     return render(
       <StrictMode>
         <ScreenFocusProvider>
-          <PlayerScreen store={store} />
+          <PlayerScreen sound={createFakeSound()} store={store} />
         </ScreenFocusProvider>
       </StrictMode>,
     );
@@ -119,14 +120,14 @@ describe('PlayerScreen', () => {
 
   it('shows the reconnecting screen with the reason', () => {
     const store = createFakePlayerStore({ status: 'reconnecting', reason: 'hostAway' });
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     expect(screen.getByRole('heading', { name: 'Host is away' })).toBeInTheDocument();
   });
 
   it('shows the seat lost screen with the reason', () => {
     const store = createFakePlayerStore({ status: 'seatLost', reason: 'replaced' });
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     expect(screen.getByRole('heading', { name: 'Playing in another tab' })).toBeInTheDocument();
     expect(screen.queryByText('Host disconnected')).not.toBeInTheDocument();
@@ -143,7 +144,7 @@ describe('PlayerScreen', () => {
         playerId: alice.id,
         room: armedRoom([alice]),
       });
-      render(<PlayerScreen store={store} />);
+      render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
       expect(screen.getByText('Host is away')).toBeVisible();
       expect(screen.getByText('The room is waiting for the host to come back.')).toBeVisible();
@@ -162,7 +163,7 @@ describe('PlayerScreen', () => {
         playerId: alice.id,
         room: armedRoom([alice]),
       });
-      render(<PlayerScreen store={store} />);
+      render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
       await user.click(screen.getByRole('button', { name: 'Buzz' }));
 
@@ -176,7 +177,7 @@ describe('PlayerScreen', () => {
         playerId: alice.id,
         room: idleRoom([alice]),
       });
-      render(<PlayerScreen store={store} />);
+      render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
       const notice = screen.getByRole('region', { name: 'Connection' });
       expect(notice.querySelector('[aria-live="polite"]')).toHaveTextContent('Reconnecting');
@@ -196,14 +197,14 @@ describe('PlayerScreen', () => {
         playerId: alice.id,
         room: idleRoom([alice]),
       });
-      render(<PlayerScreen store={store} now={() => 40_000} />);
+      render(<PlayerScreen sound={createFakeSound()} store={store} now={() => 40_000} />);
 
       expect(screen.getByText('60 seconds left')).toBeVisible();
     });
 
     it('shows only the notice when there is no last screen', () => {
       const store = createFakePlayerStore({ status: 'reconnecting', reason: 'reconnecting' });
-      render(<PlayerScreen store={store} />);
+      render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
       expect(screen.getByRole('heading', { level: 1, name: 'Reconnecting' })).toBeVisible();
       expect(screen.queryByRole('button', { name: 'Buzz' })).not.toBeInTheDocument();
@@ -213,7 +214,7 @@ describe('PlayerScreen', () => {
   it('forgets the saved seat from Join another room on a closed room', async () => {
     const user = userEvent.setup();
     const store = createFakePlayerStore({ status: 'roomClosed', reason: 'hostClosed' });
-    render(<PlayerScreen store={store} />);
+    render(<PlayerScreen sound={createFakeSound()} store={store} />);
 
     await new Promise((resolve) => setTimeout(resolve, 650));
     await user.click(screen.getByRole('button', { name: 'Join another room' }));

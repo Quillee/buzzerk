@@ -1,6 +1,8 @@
 import { useStore } from 'zustand';
+import type { AppSound } from '../app/sound';
 import { systemClock, type Clock } from '../session/clock';
-import type { PlayerReason, PlayerStore } from '../session/playerStore';
+import type { PlayerReason, PlayerState, PlayerStore } from '../session/playerStore';
+import { useRoomSounds, type RoomSoundSource } from '../sound/useRoomSounds';
 import { BuzzerScreen } from './BuzzerScreen';
 import { GameOverScreen } from './GameOverScreen';
 import { HostGoneScreen } from './HostGoneScreen';
@@ -14,6 +16,7 @@ type PlayerScreenProps = {
   readonly initialCode?: string | undefined;
   // The clock the reconnecting countdown reads; the one the store sets its deadline by.
   readonly now?: Clock | undefined;
+  readonly sound: AppSound;
 };
 
 const RECONNECT_REASONS = ['reconnecting', 'hostAway', 'noConnection', 'hostUnreachable'] as const;
@@ -26,6 +29,11 @@ const CLOSED_REASONS = [
 ] as const;
 const SEAT_LOST_REASONS = ['seatGone', 'replaced', 'proofFailed', 'insecurePage'] as const;
 
+const readPlayerRoom = (state: PlayerState): RoomSoundSource | null =>
+  state.status === 'connected' && state.room !== null && state.playerId !== null
+    ? { room: state.room, listener: { kind: 'player', playerId: state.playerId } }
+    : null;
+
 function reasonIn<T extends PlayerReason>(
   reason: PlayerReason | null,
   options: readonly T[],
@@ -33,8 +41,9 @@ function reasonIn<T extends PlayerReason>(
   return options.find((option) => option === reason) ?? null;
 }
 
-export function PlayerScreen({ store, initialCode, now: clock }: PlayerScreenProps) {
+export function PlayerScreen({ store, initialCode, now: clock, sound }: PlayerScreenProps) {
   const now = clock ?? systemClock;
+  useRoomSounds(store, sound.engine, readPlayerRoom);
   const status = useStore(store, (state) => state.status);
   const reason = useStore(store, (state) => state.reason);
   const graceEndsAt = useStore(store, (state) => state.graceEndsAt);
@@ -51,9 +60,9 @@ export function PlayerScreen({ store, initialCode, now: clock }: PlayerScreenPro
       return <JoinScreen store={store} initialCode={initialCode} />;
     case 'connected':
       return finalStandings === null ? (
-        <BuzzerScreen store={store} />
+        <BuzzerScreen store={store} mute={sound.mute} />
       ) : (
-        <GameOverScreen standings={finalStandings} playerId={playerId} />
+        <GameOverScreen standings={finalStandings} playerId={playerId} mute={sound.mute} />
       );
     case 'hostGone':
       return <HostGoneScreen finalStandings={finalStandings} playerId={playerId} onLeave={close} />;
@@ -65,14 +74,14 @@ export function PlayerScreen({ store, initialCode, now: clock }: PlayerScreenPro
         onRetry: retry,
         onLeave: leave,
       };
-      if (room === null) return <ReconnectingScreen {...notice} />;
+      if (room === null) return <ReconnectingScreen {...notice} mute={sound.mute} />;
       return (
         <>
           <ReconnectingNotice {...notice} />
           {finalStandings === null ? (
-            <BuzzerScreen store={store} offline />
+            <BuzzerScreen store={store} offline mute={sound.mute} />
           ) : (
-            <GameOverScreen standings={finalStandings} playerId={playerId} />
+            <GameOverScreen standings={finalStandings} playerId={playerId} mute={sound.mute} />
           )}
         </>
       );

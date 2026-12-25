@@ -15,6 +15,7 @@ import { HostScreen } from './HostScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
 import { ScoreEditControl } from './ScoreEditControl';
 import { DOUBLE_CLICK_SETTLE_MS, PRESS_SETTLE_MS } from './usePressGuard';
+import { createFakeSound } from '../app/fakeSound';
 
 const withBase = (room: RoomState, base: Partial<RoomState>): RoomState =>
   ({ ...room, ...base }) as RoomState;
@@ -33,7 +34,12 @@ function renderHost(room: RoomState) {
   const store = createFakeHostStore({ status: 'open', room });
   const utils = render(
     <ScreenFocusProvider>
-      <HostScreen store={store} joinUrl="https://example.test/join" onRestart={vi.fn()} />
+      <HostScreen
+        sound={createFakeSound()}
+        store={store}
+        joinUrl="https://example.test/join"
+        onRestart={vi.fn()}
+      />
     </ScreenFocusProvider>,
   );
   const show = (next: RoomState) => {

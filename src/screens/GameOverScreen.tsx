@@ -1,6 +1,8 @@
 import { useId } from 'react';
 import { winnersOf } from '../domain/ranking';
 import type { PlayerId, Standing } from '../domain/types';
+import type { MuteStore } from '../sound/muteStore';
+import { MuteChip } from '../sound/MuteChip';
 import { winnersText } from './gameText';
 import { ScreenHeading } from './ScreenHeading';
 import { Standings } from './Standings';
@@ -8,9 +10,10 @@ import { Standings } from './Standings';
 type GameOverScreenProps = {
   readonly standings: readonly Standing[];
   readonly playerId: PlayerId | null;
+  readonly mute: MuteStore;
 };
 
-export function GameOverScreen({ standings, playerId }: GameOverScreenProps) {
+export function GameOverScreen({ standings, playerId, mute }: GameOverScreenProps) {
   const resultId = useId();
   return (
     <main className="screen screen--over">
@@ -22,6 +25,7 @@ export function GameOverScreen({ standings, playerId }: GameOverScreenProps) {
         {winnerText(standings, playerId)}
       </p>
       <Standings label="Final standings" entries={standings} ownId={playerId} />
+      <MuteChip mute={mute} />
     </main>
   );
 }

@@ -7,13 +7,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRecovery } from './app/browserRecovery';
 import { createAppRouter } from './app/createAppRouter';
+import { createBrowserSound } from './app/sound';
 import { readPeerConfig } from './transport/peerConfig';
 import { createPeerTransport } from './transport/peerTransport';
 
 const transport = createPeerTransport(readPeerConfig(import.meta.env));
 
 const router = createAppRouter({
-  context: { transport, recovery: createBrowserRecovery() },
+  context: { transport, recovery: createBrowserRecovery(), sound: createBrowserSound() },
   history: createBrowserHistory(),
   basepath: import.meta.env.BASE_URL,
 });

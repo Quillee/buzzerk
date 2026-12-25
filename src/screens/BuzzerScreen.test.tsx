@@ -11,13 +11,14 @@ import {
   lockedRoom,
   player,
 } from './fakeStores';
+import { createFakeSound } from '../app/fakeSound';
 
 const alice = player('a', 'Alice');
 const bob = player('b', 'Bob');
 
 function renderBuzzer(state: Parameters<typeof createFakePlayerStore>[0]) {
   const store = createFakePlayerStore(state);
-  const utils = render(<BuzzerScreen store={store} />);
+  const utils = render(<BuzzerScreen mute={createFakeSound().mute} store={store} />);
   return { store, ...utils };
 }
 

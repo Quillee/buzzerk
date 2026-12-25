@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Clock } from '../session/clock';
 import type { ReconnectReason } from '../session/playerStore';
+import type { MuteStore } from '../sound/muteStore';
+import { MuteChip } from '../sound/MuteChip';
 import { ScreenHeading } from './ScreenHeading';
 
 const COUNTDOWN_TICK_MS = 1_000;
@@ -13,7 +15,10 @@ type ReconnectingScreenProps = {
   readonly onLeave: () => void;
 };
 
-export function ReconnectingScreen(props: ReconnectingScreenProps) {
+export function ReconnectingScreen({
+  mute,
+  ...props
+}: ReconnectingScreenProps & { readonly mute: MuteStore }) {
   const copy = reconnectCopy(props.reason);
   return (
     <main className="screen screen--gone">
@@ -21,6 +26,7 @@ export function ReconnectingScreen(props: ReconnectingScreenProps) {
         {copy.heading}
       </ScreenHeading>
       <ReconnectingDetails {...props} />
+      <MuteChip mute={mute} />
     </main>
   );
 }

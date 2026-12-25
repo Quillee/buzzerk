@@ -12,6 +12,7 @@ import {
 import { CONFIRM_EXPIRES_MS } from './GuardedButton';
 import { HostScreen } from './HostScreen';
 import { DOUBLE_CLICK_SETTLE_MS, PRESS_SETTLE_MS } from './usePressGuard';
+import { createFakeSound } from '../app/fakeSound';
 
 const LONG_AFTER_ANY_GUARD_MS = 1_000;
 const everyone = [player('a', 'Ada', 2), player('b', 'Ben', 1)];
@@ -19,7 +20,14 @@ const between = { ...idleRoom(everyone), started: true, opening: 1 };
 
 function renderHost(room: RoomState) {
   const store = createFakeHostStore({ status: 'open', room });
-  render(<HostScreen store={store} joinUrl="https://example.test/join" onRestart={vi.fn()} />);
+  render(
+    <HostScreen
+      sound={createFakeSound()}
+      store={store}
+      joinUrl="https://example.test/join"
+      onRestart={vi.fn()}
+    />,
+  );
   const show = (next: RoomState) => {
     act(() => store.setState({ room: next }));
   };

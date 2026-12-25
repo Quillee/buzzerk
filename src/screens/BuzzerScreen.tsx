@@ -8,15 +8,18 @@ import { PlayerList } from './PlayerList';
 import { ruleText } from './ruleText';
 import { ScreenHeading } from './ScreenHeading';
 import { Standings } from './Standings';
+import { MuteChip } from '../sound/MuteChip';
+import type { MuteStore } from '../sound/muteStore';
 import { useBuzzPress } from './useBuzzPress';
 
 type BuzzerScreenProps = {
   readonly store: PlayerStore;
   // The last known screen under a reconnecting notice: nothing here can be pressed.
   readonly offline?: boolean;
+  readonly mute: MuteStore;
 };
 
-export function BuzzerScreen({ store, offline = false }: BuzzerScreenProps) {
+export function BuzzerScreen({ store, offline = false, mute }: BuzzerScreenProps) {
   const room = useStore(store, (state) => state.room);
   const playerId = useStore(store, (state) => state.playerId);
   const pressedOpening = useStore(store, (state) => state.pressedOpening);
@@ -75,6 +78,7 @@ export function BuzzerScreen({ store, offline = false }: BuzzerScreenProps) {
           />
         ) : null}
         {room === null ? null : <p className="status-text">{ruleText(room.settings.rebuzzRule)}</p>}
+        <MuteChip mute={mute} />
       </main>
     </>
   );

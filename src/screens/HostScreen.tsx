@@ -1,6 +1,8 @@
 import { useStore } from 'zustand';
 import type { RoomCode } from '../domain/types';
-import type { HostStatus, HostStore } from '../session/hostStore';
+import type { AppSound } from '../app/sound';
+import type { HostState, HostStatus, HostStore } from '../session/hostStore';
+import { useRoomSounds, type RoomSoundSource } from '../sound/useRoomSounds';
 import { hostFailureText } from './errorText';
 import { HostClosedScreen } from './HostClosedScreen';
 import { HostGame } from './HostGame';
@@ -10,9 +12,14 @@ type HostScreenProps = {
   readonly store: HostStore;
   readonly joinUrl: string;
   readonly onRestart: () => void;
+  readonly sound: AppSound;
 };
 
-export function HostScreen({ store, joinUrl, onRestart }: HostScreenProps) {
+const readHostRoom = (state: HostState): RoomSoundSource | null =>
+  state.status === 'open' ? { room: state.room, listener: { kind: 'host' } } : null;
+
+export function HostScreen({ store, joinUrl, onRestart, sound }: HostScreenProps) {
+  useRoomSounds(store, sound.engine, readHostRoom);
   const status = useStore(store, (state) => state.status);
   const error = useStore(store, (state) => state.error);
   const persistence = useStore(store, (state) => state.persistence);
@@ -35,7 +42,7 @@ export function HostScreen({ store, joinUrl, onRestart }: HostScreenProps) {
           This room can&apos;t be saved on this device. Don&apos;t refresh this page.
         </p>
       ) : null}
-      {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} /> : null}
+      {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} mute={sound.mute} /> : null}
       {status === 'opening' ? <p className="status-text">Opening room…</p> : null}
       {status === 'failed' ? (
         <>

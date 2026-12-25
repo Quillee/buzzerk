@@ -26,6 +26,7 @@ import { createHostStore, type HostStore } from '../session/hostStore';
 import { createFakeNetwork, type FakeNetwork } from '../transport/fakeTransport';
 import { RECOVERY_OFF, type AppRecovery, type RecoveryOn, type Timers } from './context';
 import { createAppRouter } from './createAppRouter';
+import { createFakeSound } from './fakeSound';
 
 vi.mock('../domain/roomCode', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../domain/roomCode')>();
@@ -172,7 +173,7 @@ function track(transport: Transport): { readonly transport: Transport; readonly 
 function renderApp(path: string, transport: Transport, recovery: AppRecovery = RECOVERY_OFF) {
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({
-    context: { transport, recovery },
+    context: { transport, recovery, sound: createFakeSound() },
     history,
     basepath: '/',
   });
