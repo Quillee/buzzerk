@@ -4,7 +4,9 @@ import { buzz, buzzButton, closeContexts, hostRoom, press, roomCode } from './ga
 import {
   expectContexts,
   expectCues,
+  LOCK_OUT,
   recordedContext,
+  recordedHost,
   recordedPlayer,
   unlockSound,
   type Cue,
@@ -97,4 +99,22 @@ test('no tone is scheduled before the first click, and tones play after it', asy
   await press(host, 'Arm buzzer');
   await expectCues(host, ['buzzerOpen']);
   await expectCues(ada, ['buzzerOpen']);
+});
+
+test('the first click after a host reload plays its own cue', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const { host, code } = await recordedHost(browser, LOCK_OUT);
+  const ada = await recordedPlayer(browser, code, 'Ada');
+  await press(host, 'Arm buzzer');
+  await awaitBuzzable(ada);
+  await buzz(ada);
+  await expect(ada.getByText("You're up!")).toBeVisible();
+
+  await host.reload();
+  await expect(host.getByRole('button', { name: 'Correct', exact: true })).toBeVisible({
+    timeout: RECOVERY_TIMEOUT_MS,
+  });
+  await host.getByRole('button', { name: 'Correct', exact: true }).click();
+
+  await expectCues(host, ['correct']);
 });
