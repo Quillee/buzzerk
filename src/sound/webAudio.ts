@@ -64,8 +64,12 @@ const ATTACK_SECONDS = 0.01;
 const SILENCE = 0.0001;
 const STOP_MARGIN_SECONDS = 0.02;
 
-function playNote(context: AudioContextLike, tone: Note): void {
-  const start = context.currentTime + tone.offset;
+export function cueSeconds(cue: SoundCue): number {
+  return Math.max(...TONES[cue].map((tone) => tone.offset + tone.length));
+}
+
+function playNote(context: AudioContextLike, tone: Note, delay: number): void {
+  const start = context.currentTime + delay + tone.offset;
   const end = start + tone.length;
   const oscillator = context.createOscillator();
   const gain = context.createGain();
@@ -101,14 +105,18 @@ export function createWebAudioPort(createContext: () => AudioContextLike | null)
       if (context.state !== 'running') resumeQuietly(context);
       return true;
     },
-    play: (cue) => {
+    resume: () => {
+      if (context !== null && context.state !== 'running') resumeQuietly(context);
+    },
+    isRunning: () => context?.state === 'running',
+    play: (cue, delay = 0) => {
       if (context === null) return;
       if (context.state !== 'running') {
         resumeQuietly(context);
         return;
       }
       try {
-        for (const tone of TONES[cue]) playNote(context, tone);
+        for (const tone of TONES[cue]) playNote(context, tone, delay);
       } catch {
         // A tone that cannot be built is skipped.
       }

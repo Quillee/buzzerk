@@ -196,6 +196,30 @@ const rows: readonly Row[] = [
     cues: [],
   },
   {
+    name: 'a missed snapshot: the buzzer re-opened for a later question',
+    before: armedEvents,
+    after: [buzz('ana', 1), { type: 'buzzWindowClosed' }, correct, { type: 'armed', at: 20 }],
+    cues: ['buzzerOpen'],
+  },
+  {
+    name: 'a missed snapshot: a verdict seen without the locked snapshot',
+    before: armedEvents,
+    after: [buzz('ana', 1), { type: 'buzzWindowClosed' }, correct],
+    cues: [],
+  },
+  {
+    name: 'a missed snapshot: a win at a later opening',
+    before: armedEvents,
+    after: [
+      buzz('ana', 1),
+      { type: 'buzzWindowClosed' },
+      wrong(1),
+      buzz('ben', 2),
+      { type: 'buzzWindowClosed' },
+    ],
+    cues: [],
+  },
+  {
     name: 'a stale judgment for another opening',
     before: lockedEvents,
     after: [wrong(9)],

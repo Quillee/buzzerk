@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryStore } from '../recovery/fakePorts';
-import { createSoundEngine } from './engine';
+import { createSoundEngine, type ForegroundSource } from './engine';
 import { createRecordingAudio } from './fakeAudio';
 import { createMuteStore } from './muteStore';
 
@@ -11,7 +11,117 @@ const setup = (audio = createRecordingAudio()) => {
   return { audio, storage, mute, engine };
 };
 
+type Listeners = Map<string, () => void>;
+
+const createForeground = () => {
+  const documentListeners: Listeners = new Map();
+  const windowListeners: Listeners = new Map();
+  const document = {
+    visibilityState: 'hidden',
+    addEventListener: (type: string, listener: () => void) =>
+      void documentListeners.set(type, listener),
+    removeEventListener: (type: string) => void documentListeners.delete(type),
+  };
+  const window = {
+    addEventListener: (type: string, listener: () => void) =>
+      void windowListeners.set(type, listener),
+    removeEventListener: (type: string) => void windowListeners.delete(type),
+  };
+  const source: ForegroundSource = { document, window };
+  return {
+    source,
+    documentListeners,
+    windowListeners,
+    show: () => {
+      document.visibilityState = 'visible';
+      documentListeners.get('visibilitychange')?.();
+    },
+    hide: () => {
+      document.visibilityState = 'hidden';
+      documentListeners.get('visibilitychange')?.();
+    },
+    pageShow: () => windowListeners.get('pageshow')?.(),
+  };
+};
+
+const setupForeground = () => {
+  const audio = createRecordingAudio();
+  const foreground = createForeground();
+  const engine = createSoundEngine({
+    audio,
+    mute: createMuteStore(createMemoryStore()),
+    foreground: foreground.source,
+  });
+  return { audio, foreground, engine };
+};
+
+describe('createSoundEngine foreground', () => {
+  it('resumes the audio when the page becomes visible again', () => {
+    const { audio, foreground, engine } = setupForeground();
+    engine.unlock();
+    foreground.hide();
+    expect(audio.resumeCalls).toBe(0);
+    foreground.show();
+    expect(audio.resumeCalls).toBe(1);
+  });
+
+  it('resumes the audio on pageshow', () => {
+    const { audio, foreground, engine } = setupForeground();
+    engine.unlock();
+    foreground.pageShow();
+    expect(audio.resumeCalls).toBe(1);
+  });
+
+  it('does nothing in the foreground before the first unlock', () => {
+    const { audio, foreground } = setupForeground();
+    foreground.show();
+    foreground.pageShow();
+    expect(audio.resumeCalls).toBe(0);
+    expect(audio.unlockCalls).toBe(0);
+  });
+
+  it('stays armed when the foreground resume fails, so the next gesture resumes', () => {
+    const { audio, foreground, engine } = setupForeground();
+    engine.unlock();
+    audio.setFailing(true);
+    expect(() => foreground.show()).not.toThrow();
+    audio.setFailing(false);
+    engine.unlock();
+    expect(audio.unlockCalls).toBe(2);
+    foreground.show();
+    expect(audio.resumeCalls).toBe(1);
+  });
+
+  it('stops listening after dispose', () => {
+    const { audio, foreground, engine } = setupForeground();
+    engine.unlock();
+    engine.dispose();
+    expect(foreground.documentListeners.size).toBe(0);
+    expect(foreground.windowListeners.size).toBe(0);
+    foreground.show();
+    expect(audio.resumeCalls).toBe(0);
+  });
+});
+
 describe('createSoundEngine', () => {
+  it('is not unlocked while the audio is suspended or interrupted', () => {
+    const { audio, engine } = setup();
+    engine.unlock();
+    audio.setRunning(false);
+    expect(engine.isUnlocked()).toBe(false);
+    audio.setRunning(true);
+    expect(engine.isUnlocked()).toBe(true);
+  });
+
+  it('sequences the cues of one change, each after the one before', () => {
+    const { audio, engine } = setup();
+    engine.unlock();
+    engine.play(['wrong', 'buzzerOpen']);
+    const [first, second] = audio.played;
+    expect(first?.delay).toBe(0);
+    expect(second?.delay).toBeGreaterThanOrEqual(0.44);
+  });
+
   it('starts locked', () => {
     expect(setup().engine.isUnlocked()).toBe(false);
   });
@@ -42,9 +152,9 @@ describe('createSoundEngine', () => {
     engine.play(['gameOver']);
     expect(audio.log).toEqual([
       { kind: 'unlock' },
-      { kind: 'play', cue: 'correct' },
+      { kind: 'play', cue: 'correct', delay: 0 },
       { kind: 'unlock' },
-      { kind: 'play', cue: 'gameOver' },
+      { kind: 'play', cue: 'gameOver', delay: 0 },
     ]);
   });
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { SOUND_CUES } from './cues';
-import { createWebAudioPort, type AudioContextLike } from './webAudio';
+import { createMemoryStore } from '../recovery/fakePorts';
+import { createSoundEngine } from './engine';
+import { createMuteStore } from './muteStore';
+import { createBrowserAudioContext, createWebAudioPort, type AudioContextLike } from './webAudio';
 
 type Param = { readonly calls: string[] } & {
   setValueAtTime: (value: number, time: number) => void;
@@ -232,5 +235,118 @@ describe('createWebAudioPort', () => {
     const port = createWebAudioPort(() => context);
     port.unlock();
     expect(() => port.play('gameOver')).not.toThrow();
+  });
+});
+
+describe('createBrowserAudioContext', () => {
+  it('falls back to webkitAudioContext when AudioContext is missing', () => {
+    class Prefixed {}
+    const created = createBrowserAudioContext({
+      webkitAudioContext: Prefixed as unknown as new () => AudioContextLike,
+    });
+    expect(created).toBeInstanceOf(Prefixed);
+  });
+
+  it('prefers AudioContext over the prefixed one', () => {
+    class Standard {}
+    class Prefixed {}
+    const created = createBrowserAudioContext({
+      AudioContext: Standard as unknown as new () => AudioContextLike,
+      webkitAudioContext: Prefixed as unknown as new () => AudioContextLike,
+    });
+    expect(created).toBeInstanceOf(Standard);
+  });
+
+  it('returns null when neither exists', () => {
+    expect(createBrowserAudioContext({})).toBeNull();
+  });
+});
+
+describe('createWebAudioPort timing and foreground', () => {
+  it('starts a delayed cue after the delay', () => {
+    const context = createContext();
+    const port = createWebAudioPort(() => context);
+    port.unlock();
+    port.play('buzzerOpen', 1.5);
+    expect(context.oscillators[0]?.started[0]).toBe(3.5);
+  });
+
+  it('reports running only while the context runs', () => {
+    const context = createContext('suspended');
+    const port = createWebAudioPort(() => context);
+    expect(port.isRunning()).toBe(false);
+    port.unlock();
+    context.state = 'interrupted';
+    expect(port.isRunning()).toBe(false);
+    context.state = 'running';
+    expect(port.isRunning()).toBe(true);
+  });
+
+  it('resumes a context that is not running, and not one that is', () => {
+    const context = createContext('interrupted');
+    const port = createWebAudioPort(() => context);
+    port.resume();
+    expect(context.resumeCalls).toBe(0);
+    port.unlock();
+    context.state = 'interrupted';
+    port.resume();
+    expect(context.resumeCalls).toBe(2);
+    port.resume();
+    expect(context.resumeCalls).toBe(2);
+  });
+
+  it('plays the wrong cue and then the buzzer-open cue, not at the same instant', () => {
+    const context = createContext();
+    const engine = createSoundEngine({
+      audio: createWebAudioPort(() => context),
+      mute: createMuteStore(createMemoryStore()),
+    });
+    engine.unlock();
+    engine.play(['wrong', 'buzzerOpen']);
+    const wrongEnd = Math.max(...context.oscillators.slice(0, 2).map((o) => o.stopped[0] ?? 0));
+    const openStarts = context.oscillators.slice(2).map((o) => o.started[0] ?? 0);
+    expect(context.oscillators).toHaveLength(4);
+    expect(context.oscillators[0]?.started[0]).toBe(context.currentTime);
+    expect(Math.min(...openStarts)).toBeGreaterThanOrEqual(wrongEnd - 0.02);
+  });
+
+  it('resumes through the engine on return to the foreground, and again on a gesture if refused', () => {
+    const context = createContext('suspended');
+    let refuse = false;
+    const original = context.resume;
+    Object.assign(context, {
+      resume: () => {
+        if (!refuse) return original();
+        context.resumeCalls += 1;
+        return Promise.reject(new Error('needs a gesture'));
+      },
+    });
+    const listeners = new Map<string, () => void>();
+    const document = {
+      visibilityState: 'hidden',
+      addEventListener: (type: string, listener: () => void) => void listeners.set(type, listener),
+      removeEventListener: () => undefined,
+    };
+    const engine = createSoundEngine({
+      audio: createWebAudioPort(() => context),
+      mute: createMuteStore(createMemoryStore()),
+      foreground: {
+        document,
+        window: { addEventListener: () => undefined, removeEventListener: () => undefined },
+      },
+    });
+    engine.unlock();
+    expect(engine.isUnlocked()).toBe(true);
+    context.state = 'interrupted';
+    expect(engine.isUnlocked()).toBe(false);
+    refuse = true;
+    document.visibilityState = 'visible';
+    listeners.get('visibilitychange')?.();
+    expect(context.resumeCalls).toBe(2);
+    expect(context.state).toBe('interrupted');
+    refuse = false;
+    engine.unlock();
+    expect(context.resumeCalls).toBe(3);
+    expect(engine.isUnlocked()).toBe(true);
   });
 });
