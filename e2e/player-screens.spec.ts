@@ -290,6 +290,12 @@ type Rect = Awaited<ReturnType<typeof box>>;
 const overlaps = (a: Rect, b: Rect): boolean =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
+const insideArea = (part: Rect, area: Rect): boolean =>
+  part.x >= area.x &&
+  part.y >= area.y &&
+  part.x + part.width <= area.x + area.width &&
+  part.y + part.height <= area.y + area.height;
+
 for (const viewport of [...VIEWPORTS, { width: 667, height: 375 }]) {
   const size = `${viewport.width}x${viewport.height}`;
 
@@ -427,3 +433,34 @@ for (const viewport of [
     expect(width).toBeLessThanOrEqual(viewport.width);
   });
 }
+
+test('the rule line stays in view on a 320x568 phone with six players', async ({ page }) => {
+  const viewport = { width: 320, height: 568 };
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const six = PLAYERS.slice(0, 6);
+  const rules = ['lockOutAndReopen', 'wrongEndsQuestion'] as const;
+
+  for (const rebuzzRule of rules) {
+    for (const [name, state] of BUZZER_STATES) {
+      await show(page, { ...state, players: six, settings: { rebuzzRule } });
+      const area = await box(page.locator('main'));
+      const parts = {
+        buzzer: await box(buzzer(page)),
+        status: await box(page.locator('.buzzer-status')),
+        rule: await box(page.locator('main > .status-text')),
+      };
+      for (const [part, rect] of Object.entries(parts)) {
+        expect(insideArea(rect, area), `${rebuzzRule} ${name} ${part}`).toBe(true);
+        expect(
+          rect.y + rect.height,
+          `${rebuzzRule} ${name} ${part} in viewport`,
+        ).toBeLessThanOrEqual(viewport.height);
+      }
+      expect(overlaps(parts.rule, parts.buzzer), `${rebuzzRule} ${name} rule over buzzer`).toBe(
+        false,
+      );
+    }
+  }
+});

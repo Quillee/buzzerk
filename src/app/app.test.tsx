@@ -305,6 +305,56 @@ describe('restarting', () => {
     expect(await readRoomCode(host)).toBe(WXYZ);
   });
 
+  it('keeps the picked rule when a taken code is retried', async () => {
+    const network = createFakeNetwork();
+    await network.createTransport().host(ABCD);
+    vi.mocked(generateRoomCode).mockReturnValueOnce(ABCD).mockReturnValue(WXYZ);
+    const host = renderApp('/host', network.createTransport());
+    const user = userEvent.setup();
+    await user.click(
+      await within(host.container).findByRole('radio', { name: 'Wrong answer ends the question' }),
+    );
+    await user.click(within(host.container).getByRole('button', { name: 'Open room' }));
+    const code = await readRoomCode(host);
+
+    const playerStore = createPlayerStore({
+      transport: network.createTransport(),
+      clock: systemClock,
+    });
+    await playerStore.getState().join(code, 'Raw');
+
+    await waitFor(() => {
+      expect(playerStore.getState().room?.settings).toEqual({ rebuzzRule: 'wrongEndsQuestion' });
+    });
+  });
+
+  it('keeps the picked rule after Try again', async () => {
+    const network = createFakeNetwork();
+    await network.createTransport().host(ABCD);
+    vi.mocked(generateRoomCode).mockReturnValue(ABCD);
+    const host = renderApp('/host', network.createTransport());
+    const user = userEvent.setup();
+    await user.click(
+      await within(host.container).findByRole('radio', { name: 'Wrong answer ends the question' }),
+    );
+    await user.click(within(host.container).getByRole('button', { name: 'Open room' }));
+    const tryAgain = await within(host.container).findByRole('button', { name: 'Try again' });
+
+    vi.mocked(generateRoomCode).mockReturnValue(WXYZ);
+    await user.click(tryAgain);
+    const code = await readRoomCode(host);
+
+    const playerStore = createPlayerStore({
+      transport: network.createTransport(),
+      clock: systemClock,
+    });
+    await playerStore.getState().join(code, 'Raw');
+
+    await waitFor(() => {
+      expect(playerStore.getState().room?.settings).toEqual({ rebuzzRule: 'wrongEndsQuestion' });
+    });
+  });
+
   it('opens a new room after the page was hidden', async () => {
     const { transport, openRooms } = trackOpenRooms(createFakeNetwork().createTransport());
     const host = renderApp('/host', transport);
