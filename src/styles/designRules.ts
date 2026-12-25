@@ -10,14 +10,14 @@ export type FileRule = (file: string, source: string) => readonly Breach[];
 const HAIRLINE_TOKEN = 'var(--color-border-hairline)';
 const CONTROL_TOKEN = 'var(--color-border-control)';
 const TILT_CLASSES: readonly string[] = ['wordmark', 'tilt', 'won-title'];
-const HAIRLINE_CLASSES: readonly string[] = [
+export const HAIRLINE_CLASSES: readonly string[] = [
   'option-card',
   'notice',
   'mute-chip',
   'multiplier-chip__label',
   'reconnect-notice',
 ];
-const CONTROL_CLASSES: readonly string[] = ['input', 'score-edit__field'];
+export const CONTROL_CLASSES: readonly string[] = ['input', 'score-edit__field'];
 const LOCALE_STRING = 'en-GB';
 const ALLOWED_CAPS_WORD = /\bHTTPS\b/g;
 
@@ -27,7 +27,25 @@ const CONTROL_SELECTORS: ReadonlySet<string> = new Set(CONTROL_CLASSES.map((name
 
 const parseCss = (file: string, css: string): Root => postcss.parse(css, { from: file });
 
-const withoutVars = (value: string): string => value.replace(/var\([^()]*\)/g, ' ').trim();
+// A token's fallback is still a value the rules must judge, so only the token's name is removed.
+const withoutVars = (value: string): string => {
+  let rest = value;
+  for (let start = rest.indexOf('var('); start !== -1; start = rest.indexOf('var(')) {
+    let depth = 0;
+    let comma = -1;
+    let end = -1;
+    for (let index = start + 3; index < rest.length && end === -1; index++) {
+      const char = rest[index];
+      if (char === '(') depth++;
+      else if (char === ')' && --depth === 0) end = index;
+      else if (char === ',' && depth === 1 && comma === -1) comma = index;
+    }
+    if (end === -1) break;
+    const fallback = comma === -1 ? '' : rest.slice(comma + 1, end);
+    rest = `${rest.slice(0, start)} ${fallback} ${rest.slice(end + 1)}`;
+  }
+  return rest.trim();
+};
 
 const describeDecl = (decl: Declaration): string => `${decl.prop}: ${decl.value}`;
 
@@ -120,13 +138,15 @@ export function checkLiteralDuration(file: string, css: string): readonly Breach
   return declarationBreaches(durationDetail)(file, css);
 }
 
-const LITERAL_ROTATE = /\brotate(?:[xyz]|3d)?\(\s*(?!var\(--tilt)/i;
+const TILT_ROTATE = /\brotate(?:[xyz]|3d)?\(\s*var\(\s*--tilt[\w-]*\s*\)\s*\)/gi;
+const ROTATE_CALL = /\brotate(?:[xyz]|3d)?\(/i;
+const TILT_PROPERTY = /^var\(\s*--tilt[\w-]*\s*\)$/;
 
 const rotationDetail = (decl: Declaration): string | undefined => {
   const value = decl.value.trim();
-  if (decl.prop === 'rotate' && value !== 'none' && !value.startsWith('var(--tilt'))
-    return describeDecl(decl);
-  return LITERAL_ROTATE.test(value) ? describeDecl(decl) : undefined;
+  if (decl.prop === 'rotate')
+    return value === 'none' || TILT_PROPERTY.test(value) ? undefined : describeDecl(decl);
+  return ROTATE_CALL.test(value.replace(TILT_ROTATE, '')) ? describeDecl(decl) : undefined;
 };
 
 export function checkRotation(file: string, css: string): readonly Breach[] {
@@ -165,12 +185,15 @@ export function checkUppercaseCss(file: string, css: string): readonly Breach[] 
   return declarationBreaches(uppercaseDetail)(file, css);
 }
 
-const REDUCED_MOTION = /prefers-reduced-motion/;
+const REDUCE = /prefers-reduced-motion:\s*reduce\b/;
 
 const inReducedMotion = (rule: Rule): boolean =>
-  rule.parent?.type === 'atrule' && REDUCED_MOTION.test(rule.parent.params);
+  rule.parent?.type === 'atrule' && REDUCE.test(rule.parent.params);
 
 const isNoMotion = (decl: Declaration): boolean => decl.value.trim() === 'none';
+
+const motionKind = (decl: Declaration): 'animation' | 'transition' =>
+  decl.prop === 'transition' ? 'transition' : 'animation';
 
 export function checkReducedMotionFallbacks(sheets: readonly SourceText[]): readonly Breach[] {
   const animated = new Map<string, Breach>();
@@ -178,19 +201,20 @@ export function checkReducedMotionFallbacks(sheets: readonly SourceText[]): read
   for (const sheet of sheets) {
     parseCss(sheet.file, sheet.text).walkRules((rule) => {
       rule.walkDecls(/^(?:animation|animation-name|transition)$/, (decl) => {
+        const kind = motionKind(decl);
         for (const selector of rule.selectors) {
-          if (inReducedMotion(rule) && isNoMotion(decl)) still.add(selector);
+          const key = `${kind} ${selector}`;
+          if (inReducedMotion(rule) && isNoMotion(decl)) still.add(key);
           else if (!isNoMotion(decl))
-            animated.set(selector, breach(sheet.file, lineOf(decl), selector));
+            animated.set(
+              key,
+              breach(sheet.file, lineOf(decl), `${selector} ${kind} with no fallback`),
+            );
         }
       });
     });
   }
-  return [...animated]
-    .filter(([selector]) => !still.has(selector))
-    .map(([selector, origin]) =>
-      breach(origin.file, origin.line, `${selector} animates without a reduced-motion fallback`),
-    );
+  return [...animated].filter(([key]) => !still.has(key)).map(([, origin]) => origin);
 }
 
 const BORDER_COLOUR = /^border(?:-(?:top|right|bottom|left))?(?:-color)?$/;

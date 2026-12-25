@@ -65,7 +65,8 @@ input {
   /* Taller than the smallest screens, where the page scrolls instead of cutting the buzzer off. */
   min-height: calc(
     var(--buzzer-room-above) + var(--buzzer-status-height) + var(--buzzer-size) +
-      var(--buzzer-room-below) + 2 * var(--space-3) + (var(--buzzer-edges))
+      var(--buzzer-room-below) + 2 * var(--space-3) + (var(--buzzer-edges)) +
+      var(--reconnect-notice-height, 0px)
   );
   overflow: hidden;
 }

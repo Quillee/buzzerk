@@ -15,6 +15,7 @@ import {
   openState,
   PHONE,
   ROSTER_SIZE,
+  stateNamed,
   type DesignState,
   type Rule,
   type Viewport,
@@ -29,8 +30,8 @@ const ANGLE_EPSILON_DEG = 0.01;
 const TILTED_SELECTOR = '.wordmark, .won-title, .host-game__name, .host-game__over';
 const SHARED_TEXT_EXCEPTIONS: readonly string[] = ['.host-game__winners--many'];
 
-async function checkSharedDisplay(page: Page): Promise<void> {
-  const report = await page.evaluate((exceptions) => {
+async function sharedDisplayReport(page: Page) {
+  return page.evaluate((exceptions) => {
     const visible = (element: Element): boolean => {
       const box = element.getBoundingClientRect();
       return (
@@ -61,20 +62,33 @@ async function checkSharedDisplay(page: Page): Promise<void> {
       .map(describe);
     return { texts, roomCodes, scores };
   }, SHARED_TEXT_EXCEPTIONS);
+}
+
+async function checkSharedText(page: Page): Promise<void> {
+  const report = await sharedDisplayReport(page);
   expect(report.texts.length, 'visible text found').toBeGreaterThan(0);
   expect(
     report.texts.filter((text) => text.size < TEXT_MIN_PX),
     `visible text under ${TEXT_MIN_PX} px`,
   ).toEqual([]);
+  expect(
+    report.scores.filter((score) => score.size < SCORE_MIN_PX),
+    `scores under ${SCORE_MIN_PX} px`,
+  ).toEqual([]);
+}
+
+async function checkRoomCodes(page: Page): Promise<void> {
+  const report = await sharedDisplayReport(page);
   expect(report.roomCodes.length, 'room codes found').toBeGreaterThan(0);
   expect(
     report.roomCodes.filter((code) => code.size < SCORE_MIN_PX),
     `room code under ${SCORE_MIN_PX} px`,
   ).toEqual([]);
-  expect(
-    report.scores.filter((score) => score.size < SCORE_MIN_PX),
-    `scores under ${SCORE_MIN_PX} px`,
-  ).toEqual([]);
+}
+
+async function checkSharedDisplay(page: Page): Promise<void> {
+  await checkSharedText(page);
+  await checkRoomCodes(page);
 }
 
 async function checkBebasWeight(page: Page): Promise<void> {
@@ -211,6 +225,7 @@ async function checkFitsWithoutScroll(page: Page): Promise<void> {
 
 const CHECKS: Readonly<Record<Rule, (page: Page, state: DesignState) => Promise<void>>> = {
   B1: (page) => checkSharedDisplay(page),
+  B8: (page) => checkSharedText(page),
   B2: (page) => checkBebasWeight(page),
   B3: (page) => checkOnePrimary(page),
   B4: (page) => checkTilt(page),
@@ -231,12 +246,6 @@ test.describe('design rules', () => {
     }
   }
 });
-
-function stateNamed(name: string): DesignState {
-  const found = DESIGN_STATES.find((state) => state.name === name);
-  if (found === undefined) throw new Error(`No design state named ${name}`);
-  return found;
-}
 
 const SMALL_PHONE: Viewport = { width: 320, height: 568 };
 const PHONE_SIZES: readonly Viewport[] = [SMALL_PHONE, PHONE];

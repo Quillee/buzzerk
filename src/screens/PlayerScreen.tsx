@@ -81,7 +81,12 @@ export function PlayerScreen({ store, initialCode, now: clock, sound }: PlayerSc
           {finalStandings === null ? (
             <BuzzerScreen store={store} offline mute={sound.mute} />
           ) : (
-            <GameOverScreen standings={finalStandings} playerId={playerId} mute={sound.mute} />
+            <GameOverScreen
+              standings={finalStandings}
+              playerId={playerId}
+              mute={sound.mute}
+              underNotice
+            />
           )}
         </>
       );

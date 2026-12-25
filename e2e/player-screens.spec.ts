@@ -19,6 +19,8 @@ const SHOTS_DIR = process.env.SHOTS_DIR;
 const PHONE = { width: 390, height: 844 };
 const VIEWPORTS = [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }];
 const WIDE_NAME = 'W'.repeat(20);
+const SEAT_SECRET = 'a'.repeat(43);
+const SEAT_CHALLENGE = 'b'.repeat(43);
 
 const id = (value: string) => value as PlayerId;
 const ME = id('me');
@@ -123,6 +125,16 @@ async function box(locator: Locator) {
   const result = await locator.boundingBox();
   if (result === null) throw new Error('Expected the element to have a bounding box');
   return result;
+}
+
+function expectSameBox(
+  actual: { x: number; y: number; width: number; height: number },
+  expected: { x: number; y: number; width: number; height: number },
+  label: string,
+): void {
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    expect(Math.abs(actual[key] - expected[key]), `${label} ${key}`).toBeLessThanOrEqual(1);
+  }
 }
 
 async function expectNoPageScroll(page: Page): Promise<void> {
@@ -511,4 +523,94 @@ test('a score at the cap keeps clear of the edge and the mute chip at 320x568', 
   const chip = await box(page.locator('.screen--buzzer > .mute-chip'));
   expect(score.x).toBeGreaterThanOrEqual(8);
   expect(score.x + score.width).toBeLessThanOrEqual(chip.x - 8);
+});
+
+test.describe('game over under the reconnecting notice', () => {
+  const GAME_OVER_VIEWS = ['reconnect-notice-game-over', 'reconnect-notice-game-over-12'];
+  for (const viewport of VIEWPORTS) {
+    for (const view of GAME_OVER_VIEWS) {
+      const size = `${viewport.width}x${viewport.height}`;
+
+      test(`${view} keeps the heading and winner line clear of the notice at ${size}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        await page.goto(`harness/components.html?view=${view}`);
+        await page.evaluate(() => document.fonts.ready);
+        const notice = await box(page.locator('.reconnect-notice'));
+        const noticeBottom = notice.y + notice.height;
+        for (const [name, locator] of [
+          ['heading', page.getByRole('heading', { name: 'Game over' })],
+          ['winner line', page.locator('.winner-line')],
+        ] as const) {
+          expect((await box(locator)).y, `${name} top under the notice`).toBeGreaterThanOrEqual(
+            noticeBottom,
+          );
+        }
+      });
+
+      test(`${view} reaches the standings clear of the notice at ${size}`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.goto(`harness/components.html?view=${view}`);
+        await page.evaluate(() => document.fonts.ready);
+        for (const [name, locator] of [
+          ['standings', page.locator('.standings')],
+          ['own row', page.locator('.standings__row--own')],
+          ['last row', page.locator('.standings__row').last()],
+        ] as const) {
+          await locator.scrollIntoViewIfNeeded();
+          expect(await isUncovered(locator), `${name} under the notice`).toBe(true);
+        }
+      });
+    }
+  }
+});
+
+test('the buzzer returns to its size and place when the notice goes', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await send(page, { type: 'seatGranted', seatSecret: SEAT_SECRET });
+  await show(page, armed());
+  const before = await box(buzzer(page));
+
+  await page.evaluate(() => window.fakeHost?.disconnect());
+  await expect(page.getByRole('region', { name: 'Connection' })).toBeVisible();
+  await page.waitForFunction(() =>
+    window.fakeHost?.received.some((sent) => sent.type === 'rejoin'),
+  );
+  await send(page, { type: 'rejoinChallenge', challenge: SEAT_CHALLENGE });
+  await page.waitForFunction(() =>
+    window.fakeHost?.received.some((sent) => sent.type === 'rejoinProof'),
+  );
+  await show(page, armed());
+
+  await expect(page.getByRole('region', { name: 'Connection' })).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue('--reconnect-notice-height'),
+    ),
+  ).toBe('');
+  expectSameBox(await box(buzzer(page)), before, 'buzzer after reconnecting');
+});
+
+for (const viewport of [...VIEWPORTS, { width: 568, height: 320 }]) {
+  test(`the buzzer is not cut off under the notice at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('harness/components.html?view=reconnect-notice');
+    await page.evaluate(() => document.fonts.ready);
+    const area = await box(page.locator('main.screen--buzzer'));
+    const button = await box(page.locator('.screen--buzzer .buzzer'));
+    expect(button.y + button.height, 'buzzer bottom inside the screen').toBeLessThanOrEqual(
+      area.y + area.height,
+    );
+  });
+}
+
+test('the reconnect notice shows the countdown for the host to return', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('harness/components.html?view=reconnect-notice');
+  await expect(page.locator('.reconnect-notice')).toContainText('120 seconds left');
 });

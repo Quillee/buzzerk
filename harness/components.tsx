@@ -12,6 +12,7 @@ import {
   type RoomState,
 } from '../src/domain/types';
 import { HostScreen } from '../src/screens/HostScreen';
+import { OpeningRoom } from '../src/screens/OpeningRoom';
 import { Standings as LiveStandings } from '../src/screens/Standings';
 import type { HostPersistence, HostState } from '../src/session/hostStore';
 import { createFakeSound } from '../src/app/fakeSound';
@@ -128,14 +129,13 @@ function HostView() {
 }
 
 // The real host screen, with the test choosing the room it shows.
-function HostGameView() {
+function HostGameView({
+  joinUrl = 'https://example.github.io/buzzerk/join',
+}: {
+  readonly joinUrl?: string;
+}) {
   return (
-    <HostScreen
-      sound={createFakeSound()}
-      store={hostStore}
-      joinUrl="https://example.github.io/buzzerk/join"
-      onRestart={ignore}
-    />
+    <HostScreen sound={createFakeSound()} store={hostStore} joinUrl={joinUrl} onRestart={ignore} />
   );
 }
 
@@ -214,8 +214,12 @@ const VIEWS: Readonly<Record<string, () => ReactNode>> = {
       buzzer="buzzer--late"
     />
   ),
+  'host-route-opening': () => <OpeningRoom />,
   host: () => <HostView />,
   'host-game': () => <HostGameView />,
+  'host-game-long-address': () => (
+    <HostGameView joinUrl={`https://${'h'.repeat(60)}.example.io/buzzerk/join`} />
+  ),
 };
 
 function Index() {

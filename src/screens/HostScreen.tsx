@@ -6,6 +6,7 @@ import { useRoomSounds, type RoomSoundSource } from '../sound/useRoomSounds';
 import { hostFailureText } from './errorText';
 import { HostClosedScreen } from './HostClosedScreen';
 import { HostGame } from './HostGame';
+import { OpeningStatus } from './OpeningStatus';
 import { ScreenHeading } from './ScreenHeading';
 
 type HostScreenProps = {
@@ -37,11 +38,7 @@ export function HostScreen({ store, joinUrl, onRestart, sound }: HostScreenProps
         {title}
       </ScreenHeading>
       {status === 'open' ? <HostGame store={store} joinUrl={joinUrl} mute={sound.mute} /> : null}
-      {status === 'opening' ? (
-        <p role="status" className="status-text">
-          Opening room…
-        </p>
-      ) : null}
+      {status === 'opening' ? <OpeningStatus /> : null}
       {status === 'failed' ? (
         <>
           <p role="alert" className="notice notice--error">

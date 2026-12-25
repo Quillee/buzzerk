@@ -5,7 +5,7 @@ import { HostRecoveringScreen } from '../screens/HostRecoveringScreen';
 import { HostScreen } from '../screens/HostScreen';
 import { HostSettingsScreen } from '../screens/HostSettingsScreen';
 import { HostStartScreen } from '../screens/HostStartScreen';
-import { useDocumentTitle } from '../screens/ScreenHeading';
+import { OpeningRoom } from '../screens/OpeningRoom';
 
 export const Route = createFileRoute('/host')({
   component: HostRoute,
@@ -52,17 +52,4 @@ function HostRoute() {
       return unreachable;
     }
   }
-}
-
-// A plain h1: registering it would make the room heading look like a later screen.
-function OpeningRoom() {
-  useDocumentTitle('Host a game');
-  return (
-    <main className="screen">
-      <h1 className="visually-hidden">Host a game</h1>
-      <p role="status" className="status-text">
-        Opening room…
-      </p>
-    </main>
-  );
 }

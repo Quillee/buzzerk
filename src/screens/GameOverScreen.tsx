@@ -11,12 +11,21 @@ type GameOverScreenProps = {
   readonly standings: readonly Standing[];
   readonly playerId: PlayerId | null;
   readonly mute: MuteStore;
+  // The last known result under a reconnecting notice: the page keeps clear of the notice.
+  readonly underNotice?: boolean;
 };
 
-export function GameOverScreen({ standings, playerId, mute }: GameOverScreenProps) {
+export function GameOverScreen({
+  standings,
+  playerId,
+  mute,
+  underNotice = false,
+}: GameOverScreenProps) {
   const resultId = useId();
   return (
-    <main className="screen screen--over">
+    <main
+      className={underNotice ? 'screen screen--over screen--under-notice' : 'screen screen--over'}
+    >
       {/* The heading takes the focus, so its description is how a screen reader hears the result. */}
       <ScreenHeading page="Game over" className="display display--hero tilt" describedBy={resultId}>
         Game over

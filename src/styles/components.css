@@ -248,6 +248,7 @@
 
 .host-game__join {
   margin: 0;
+  overflow-wrap: break-word;
 }
 
 .host-game__notice {

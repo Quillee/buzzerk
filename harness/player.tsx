@@ -11,6 +11,9 @@ import { PlayerScreen } from '../src/screens/PlayerScreen';
 import { ScreenFocusProvider } from '../src/screens/ScreenHeading';
 import { createPlayerStore } from '../src/session/playerStore';
 import { createFakeSound } from '../src/app/fakeSound';
+import { createLocalStore, createSessionStore } from '../src/recovery/browserPorts';
+import { createPlayerSeats } from '../src/recovery/savedSessions';
+import { systemClock } from '../src/session/clock';
 
 // The real player screen and store, with the test playing the host.
 declare global {
@@ -57,10 +60,19 @@ if (!rootElement) {
   throw new Error('Root element #root not found');
 }
 
-const store = createPlayerStore({ transport, clock: () => performance.now() });
+const clock = () => performance.now();
+const store = createPlayerStore({
+  transport,
+  clock,
+  seats: createPlayerSeats({
+    local: createLocalStore(),
+    session: createSessionStore(),
+    clock: systemClock,
+  }),
+});
 createRoot(rootElement).render(
   <ScreenFocusProvider>
-    <PlayerScreen sound={createFakeSound()} store={store} />
+    <PlayerScreen sound={createFakeSound()} store={store} now={clock} />
   </ScreenFocusProvider>,
 );
 void store.getState().join('WXYZ' as RoomCode, 'Me');

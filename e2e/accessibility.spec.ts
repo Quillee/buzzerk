@@ -1,23 +1,25 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import type { HostMessage } from '../src/domain/protocol';
 import {
-  DEFAULT_ROOM_SETTINGS,
   type Barred,
   type Judgment,
-  type Player,
   type PlayerId,
   type RoomBase,
-  type RoomCode,
   type RoomState,
 } from '../src/domain/types';
 import { control, DOUBLE_CLICK_SETTLED_MS } from './game';
 import {
+  BASE,
   DESIGN_STATES,
   expectBebasLoaded,
   HOST,
+  ME,
+  openPlayerRoom,
   openState,
   PHONE,
+  PLAYERS,
+  RIVAL,
+  stateNamed,
   type DesignState,
   type Viewport,
 } from './states';
@@ -45,22 +47,6 @@ const LIVE_STATUS_TEXTS: readonly string[] = ['Joining…', 'Opening room…'];
 const TOUCH_MIN_PX = 44;
 test.use({ reducedMotion: 'reduce' });
 
-const ME = 'me' as PlayerId;
-const RIVAL = 'ada' as PlayerId;
-const PLAYERS: readonly Player[] = [
-  { id: ME, name: 'Me', score: 2, presence: 'connected' },
-  { id: RIVAL, name: 'Ada', score: 3, presence: 'connected' },
-  { id: 'ben' as PlayerId, name: 'Ben', score: 1, presence: 'connected' },
-];
-const BASE: RoomBase = {
-  code: 'WXYZ' as RoomCode,
-  settings: DEFAULT_ROOM_SETTINGS,
-  players: PLAYERS,
-  started: true,
-  opening: 1,
-  barred: [],
-  lastJudgment: null,
-};
 const armed = (extra: Partial<RoomBase> = {}): RoomState => ({
   ...BASE,
   ...extra,
@@ -115,26 +101,13 @@ const BUZZER_CASES: readonly BuzzerCase[] = [
   },
   { name: 'game over', room: over, text: 'Game over' },
 ];
-const send = (page: Page, message: HostMessage) =>
-  page.evaluate((sent) => window.fakeHost?.send(sent), message);
-
 async function openBuzzer(page: Page, viewport: Viewport, buzzerCase: BuzzerCase): Promise<void> {
-  await page.setViewportSize(viewport);
-  await page.goto('harness/player.html');
-  await page.waitForFunction(() => window.fakeHost?.received.length === 1);
-  await send(page, { type: 'joinAccepted', playerId: ME });
-  await send(page, { type: 'snapshot', state: buzzerCase.room });
+  await openPlayerRoom(page, viewport, buzzerCase.room);
   await expectBebasLoaded(page);
   if (buzzerCase.pressFirst === true) {
     await page.getByRole('button', { name: 'Buzz' }).click();
   }
   await expect(page.getByText(buzzerCase.text, { exact: true }).first()).toBeVisible();
-}
-
-function stateNamed(name: string): DesignState {
-  const found = [...DESIGN_STATES, ...EXTRA_STATES].find((state) => state.name === name);
-  if (found === undefined) throw new Error(`No design state named ${name}`);
-  return found;
 }
 
 function sizeOf(viewport: Viewport): 'phone' | 'host' {
@@ -234,6 +207,17 @@ const SCREENS: readonly Screen[] = [
       ),
   },
   {
+    name: 'route not found',
+    size: 'phone',
+    open: (page, viewport) =>
+      openRoute(
+        page,
+        viewport,
+        './no-such-page',
+        page.getByRole('heading', { name: 'Page not found' }),
+      ),
+  },
+  {
     name: 'route /join',
     size: 'phone',
     open: (page, viewport) => openRoute(page, viewport, './join', page.getByLabel('Your name')),
@@ -283,7 +267,7 @@ function measureLayout(minimum: number): LayoutReport {
   };
   const describe = (element: Element): string =>
     `${element.tagName.toLowerCase()}.${element.getAttribute('class') ?? ''} "${(element.textContent ?? '').trim()}"`;
-  const targets = [...document.querySelectorAll('button, input')].flatMap((element) => {
+  const targets = [...document.querySelectorAll('button, input, a[href]')].flatMap((element) => {
     if (!(element instanceof HTMLInputElement)) return [element];
     if (element.type === 'hidden') return [];
     if (element.type === 'radio') return [element.labels?.[0] ?? element];
@@ -356,10 +340,11 @@ function measureFields(): string[] {
 
 function measureScoreNames(): string[] {
   return [...document.querySelectorAll('.standings__score--edit')].flatMap((element) => {
-    const name = element.getAttribute('aria-label') ?? element.textContent ?? '';
+    const name = element.getAttribute('aria-label') ?? '';
     const score = (element.firstChild?.textContent ?? '').trim();
-    if (name.includes(score)) return [];
-    return [`"${name}" does not contain the score ${score}`];
+    const spoken = /^.+, (\d+) points?, edit score$/.exec(name)?.[1];
+    if (spoken === score) return [];
+    return [`"${name}" does not end with the score ${score}`];
   });
 }
 

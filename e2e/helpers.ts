@@ -15,6 +15,9 @@ export const PHONE: BrowserContextOptions = {
   hasTouch: true,
   reducedMotion: 'reduce',
 };
+
+export const ROOM_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
+
 export async function textBox(locator: Locator): Promise<{
   readonly x: number;
   readonly y: number;
@@ -28,8 +31,6 @@ export async function textBox(locator: Locator): Promise<{
     return { x, y, width, height };
   });
 }
-
-export const ROOM_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
 
 const openedPages: Page[] = [];
 

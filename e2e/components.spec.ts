@@ -373,6 +373,14 @@ test.describe('join address', () => {
       expect(breaks.before.filter((char) => char !== '/' && char !== ' ')).toEqual([]);
     });
   }
+
+  test('a long host name wraps inside a 320 px screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await open(page, 'host-game-long-address');
+    await expect(page.locator('.host-game__join')).toContainText('.example.io/buzzerk/join');
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(width).toBeLessThanOrEqual(320);
+  });
 });
 
 function lineStarts(element: Element): {

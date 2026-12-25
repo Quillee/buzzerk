@@ -1,30 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  DEFAULT_ROOM_SETTINGS,
-  type Player,
-  type PlayerId,
-  type RoomBase,
-  type RoomCode,
-  type RoomState,
-} from '../src/domain/types';
-import { DESIGN_STATES, openPlayerRoom, openState, PHONE, type DesignState } from './states';
+import type { RoomState } from '../src/domain/types';
+import { BASE, ME, openPlayerRoom, openState, PHONE, PLAYERS, RIVAL, stateNamed } from './states';
 
-const ME = 'me' as PlayerId;
-const RIVAL = 'ada' as PlayerId;
-const PLAYERS: readonly Player[] = [
-  { id: ME, name: 'Me', score: 2, presence: 'connected' },
-  { id: RIVAL, name: 'Ada', score: 3, presence: 'connected' },
-  { id: 'ben' as PlayerId, name: 'Ben', score: 1, presence: 'connected' },
-];
-const BASE: RoomBase = {
-  code: 'WXYZ' as RoomCode,
-  settings: DEFAULT_ROOM_SETTINGS,
-  players: PLAYERS,
-  started: true,
-  opening: 1,
-  barred: [],
-  lastJudgment: null,
-};
 const LOCKED_BY_ME: RoomState = { ...BASE, phase: 'locked', winnerId: ME };
 const LOCKED_BY_RIVAL: RoomState = { ...BASE, phase: 'locked', winnerId: RIVAL };
 const OVER: RoomState = {
@@ -33,21 +10,66 @@ const OVER: RoomState = {
   standings: PLAYERS.map(({ id, name, score }) => ({ playerId: id, name, score })),
 };
 
-function stateNamed(name: string): DesignState {
-  const found = DESIGN_STATES.find((state) => state.name === name);
-  if (found === undefined) throw new Error(`No design state named ${name}`);
-  return found;
-}
-
 async function expectLiveRegion(locator: Locator): Promise<void> {
   const live = await locator.evaluate(
     (element) => element.closest('[aria-live]')?.getAttribute('aria-live') ?? null,
   );
   expect(live, 'enclosing aria-live region').not.toBeNull();
+  expect(['polite', 'assertive']).toContain(live);
+}
+
+type Box = {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+};
+type Stop = {
+  readonly name: string;
+  readonly box: Box | null;
+  readonly column: string | null;
+  readonly chip: boolean;
+};
+
+const overlapsVertically = (first: Box, second: Box): boolean =>
+  second.top < first.bottom && first.top < second.bottom;
+
+// Boxes come from before the first Tab: Tab scrolls the lists, and the order is about layout.
+// Each stop is further right in its row, or lower, than the one before. Two columns read in turn,
+// controls then standings. A stop after a multiplier chip is compared with the stop before the
+// chips, because on portrait phones the chips are drawn below Correct and Incorrect (N16).
+function readingOrderProblems(stops: readonly Stop[]): string[] {
+  const problems: string[] = [];
+  stops.forEach((stop, index) => {
+    const previous = stops[index - 1];
+    if (previous === undefined) return;
+    if (stop.box === null || previous.box === null) {
+      problems.push(`${stop.name} has no position`);
+      return;
+    }
+    const anchor = previous.chip
+      ? (stops
+          .slice(0, index)
+          .reverse()
+          .find((candidate) => !candidate.chip) ?? previous)
+      : previous;
+    if (anchor.box === null) return;
+    if (anchor.column === 'controls' && stop.column === 'standings') return;
+    if (overlapsVertically(anchor.box, stop.box)) {
+      if (stop.box.left <= anchor.box.left) {
+        problems.push(`${stop.name} is not to the right of ${anchor.name} in its row`);
+      }
+      return;
+    }
+    if (stop.box.top < anchor.box.bottom) {
+      problems.push(`${stop.name} is above ${anchor.name}`);
+    }
+  });
+  return problems;
 }
 
 async function expectTabOrder(page: Page): Promise<void> {
-  const stops = await page.evaluate(() => {
+  const stops: readonly Stop[] = await page.evaluate(() => {
     const focusable = [
       ...document.querySelectorAll<HTMLElement>(
         'button, input, select, textarea, a[href], [tabindex]',
@@ -71,12 +93,25 @@ async function expectTabOrder(page: Page): Promise<void> {
         element.textContent?.trim() ??
         element.getAttribute('name') ??
         '';
-      return `${element.tagName.toLowerCase()} "${name}"`;
+      const target = element.matches('input[type="radio"]')
+        ? (element.closest('label') ?? element)
+        : element;
+      const box = target.getBoundingClientRect();
+      return {
+        name: `${element.tagName.toLowerCase()} "${name}"`,
+        box: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+        column: element.closest('.game-layout__controls')
+          ? 'controls'
+          : element.closest('.game-layout__standings')
+            ? 'standings'
+            : null,
+        chip: element.closest('.multiplier-chips') !== null,
+      };
     });
   });
   expect(stops.length, 'tab stops found').toBeGreaterThan(0);
 
-  for (const [index, description] of stops.entries()) {
+  for (const [index, { name: description }] of stops.entries()) {
     await page.keyboard.press('Tab');
     const focused = await page.evaluate(() => {
       const element = document.activeElement;
@@ -100,10 +135,18 @@ async function expectTabOrder(page: Page): Promise<void> {
     expect(focused.focusVisible, `focus is visible from the keyboard at ${description}`).toBe(true);
     expect(focused.outlined, `focus outline at ${description}`).toBe(true);
   }
+  expect(readingOrderProblems(stops), 'reading order problems').toEqual([]);
 }
 
 test('Tab moves in reading order on the host judging screen at 1280x720', async ({ page }) => {
   await openState(page, stateNamed('host locked, 12 players'));
+  await expectTabOrder(page);
+});
+
+test('Tab moves in reading order on the host judging screen at 390x844, except the N16 chips', async ({
+  page,
+}) => {
+  await openState(page, { ...stateNamed('host locked, 12 players'), viewport: PHONE });
   await expectTabOrder(page);
 });
 
@@ -115,6 +158,39 @@ test('Tab moves in reading order on the host settings form at 1280x720', async (
 test('Tab moves in reading order on the join form', async ({ page }) => {
   await openState(page, stateNamed('join'));
   await expectTabOrder(page);
+});
+
+for (const view of ['host-opening', 'host-route-opening']) {
+  test(`${view}: "Opening room…" is added to a status region that is already on the page`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const texts: string[] = [];
+      Object.assign(window, { openingTexts: texts });
+      new MutationObserver(() => {
+        for (const region of document.querySelectorAll('[role="status"]')) {
+          texts.push(region.textContent ?? '');
+        }
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    await page.goto(`harness/components.html?view=${view}`);
+    await expect(page.getByRole('status')).toHaveText('Opening room…');
+    const texts = await page.evaluate(
+      () => (window as Window & { openingTexts?: string[] }).openingTexts ?? [],
+    );
+    const emptyAt = texts.indexOf('');
+    expect(emptyAt, 'an empty status region is seen before the text').toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf('Opening room…'), 'the text is added after the region').toBeGreaterThan(
+      emptyAt,
+    );
+  });
+}
+
+test('the saved seats are a list', async ({ page }) => {
+  await openState(page, stateNamed('join, saved seat offered'));
+  const seats = page.getByRole('list', { name: 'Saved seats' });
+  await expect(seats).toBeVisible();
+  await expect(seats).toHaveAttribute('role', 'list');
 });
 
 test('the player who wins hears "You\'re up!" in a live region', async ({ page }) => {

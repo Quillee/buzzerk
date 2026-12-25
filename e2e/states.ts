@@ -10,10 +10,11 @@ import {
   type RoomState,
 } from '../src/domain/types';
 import type { HostPersistence } from '../src/session/hostStore';
+import { DOUBLE_CLICK_SETTLED_MS } from './game';
 
 export type Viewport = { readonly width: number; readonly height: number };
 export type Role = 'player' | 'host shared display' | 'host private';
-export type Rule = 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7';
+export type Rule = 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8';
 export type DesignState = {
   readonly name: string;
   readonly role: Role;
@@ -60,6 +61,8 @@ const AWAY_ROSTER: readonly Player[] = ROSTER.map((player, index) =>
   index === 2 ? { ...player, presence: 'away' } : player,
 );
 
+const AWAY_NAME = AWAY_ROSTER[2]?.name ?? '';
+
 const roomOn = (players: readonly Player[]): RoomBase => ({
   code: 'WXYZ' as RoomCode,
   settings: DEFAULT_ROOM_SETTINGS,
@@ -69,6 +72,15 @@ const roomOn = (players: readonly Player[]): RoomBase => ({
   barred: [],
   lastJudgment: null,
 });
+
+export const ME = id('me');
+export const RIVAL = id('ada');
+export const PLAYERS: readonly Player[] = [
+  { id: ME, name: 'Me', score: 2, presence: 'connected' },
+  { id: RIVAL, name: 'Ada', score: 3, presence: 'connected' },
+  { id: id('ben'), name: 'Ben', score: 1, presence: 'connected' },
+];
+export const BASE: RoomBase = roomOn(PLAYERS);
 
 const PHASES: readonly Phase[] = [
   {
@@ -118,6 +130,12 @@ const VARIANTS: readonly Variant[] = [
   { name: '12 players, one away', players: AWAY_ROSTER, persistence: 'off' },
   { name: "12 players, can't be saved", players: ROSTER, persistence: 'failing' },
 ];
+
+function phaseRoom(name: string, players: readonly Player[]): RoomState {
+  const phase = PHASES.find((candidate) => candidate.name === name);
+  if (phase === undefined) throw new Error(`No phase named ${name}`);
+  return phase.room(players);
+}
 
 function showHostRoom(
   room: RoomState,
@@ -170,6 +188,26 @@ const JOINT_WINNERS_STATE: DesignState = {
   ),
 };
 
+const ENDING_STATE: DesignState = {
+  name: 'host asks again to end the game',
+  role: 'host shared display',
+  rules: COMMON,
+  text: 'Press again to end game',
+  viewport: HOST,
+  view: 'host-game',
+  setup: askAgain(phaseRoom('between questions', ROSTER), 'End game'),
+};
+
+const REMOVING_STATE: DesignState = {
+  name: 'host asks again to remove an away player',
+  role: 'host shared display',
+  rules: COMMON,
+  text: `Remove ${AWAY_NAME}? This deletes their score.`,
+  viewport: HOST,
+  view: 'host-game',
+  setup: askAgain(phaseRoom('between questions', AWAY_ROSTER), `Remove ${AWAY_NAME}`),
+};
+
 const CAPPED_ROSTER = ROSTER.map((player) =>
   player.id === ADA ? { ...player, score: MAX_SCORE } : player,
 );
@@ -182,6 +220,15 @@ const CAPPED_STATE: DesignState = {
   view: 'host-game',
   setup: showHostRoom({ ...roomOn(CAPPED_ROSTER), phase: 'locked', winnerId: ADA }, 'off'),
 };
+
+function askAgain(room: RoomState, control: string): (page: Page) => Promise<void> {
+  const show = showHostRoom(room, 'off');
+  return async (page) => {
+    await show(page);
+    await page.waitForTimeout(DOUBLE_CLICK_SETTLED_MS);
+    await page.getByRole('button', { name: control }).click();
+  };
+}
 
 const STATIC_STATES: readonly DesignState[] = [
   {
@@ -199,6 +246,30 @@ const STATIC_STATES: readonly DesignState[] = [
     text: 'Join a game',
     viewport: PHONE,
     view: 'join',
+  },
+  {
+    name: 'join, room not found',
+    role: 'player',
+    rules: COMMON,
+    text: 'No room with that code. Check the code and try again.',
+    viewport: PHONE,
+    view: 'join-error',
+  },
+  {
+    name: 'join, saved seat offered',
+    role: 'player',
+    rules: COMMON,
+    text: 'Rejoin as Ada?',
+    viewport: PHONE,
+    view: 'join-saved-seat',
+  },
+  {
+    name: 'something went wrong',
+    role: 'player',
+    rules: COMMON,
+    text: 'Something went wrong',
+    viewport: PHONE,
+    view: 'error-fallback',
   },
   {
     name: 'host start, resume',
@@ -241,6 +312,14 @@ const STATIC_STATES: readonly DesignState[] = [
     view: 'host-recovering-timed-out',
   },
   {
+    name: 'host recovering',
+    role: 'host private',
+    rules: COMMON,
+    text: `Waiting for room WXYZ to come free. This can take a minute or two.`,
+    viewport: HOST,
+    view: 'host-recovering',
+  },
+  {
     name: 'host failed',
     role: 'host private',
     rules: PRIVATE,
@@ -259,7 +338,7 @@ const STATIC_STATES: readonly DesignState[] = [
   {
     name: 'host closed with standings',
     role: 'host shared display',
-    rules: COMMON,
+    rules: [...COMMON, 'B8'],
     text: 'Room closed',
     viewport: HOST,
     view: 'host-closed-over',
@@ -378,11 +457,19 @@ const STATIC_STATES: readonly DesignState[] = [
   },
 ];
 
+export function stateNamed(name: string): DesignState {
+  const found = DESIGN_STATES.find((state) => state.name === name);
+  if (found === undefined) throw new Error(`No design state named ${name}`);
+  return found;
+}
+
 export const DESIGN_STATES: readonly DesignState[] = [
   ...STATIC_STATES,
   ...HOST_GAME_STATES,
   JOINT_WINNERS_STATE,
   CAPPED_STATE,
+  ENDING_STATE,
+  REMOVING_STATE,
 ];
 export async function openState(page: Page, state: DesignState): Promise<void> {
   await page.setViewportSize(state.viewport);

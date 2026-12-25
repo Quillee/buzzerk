@@ -4,6 +4,8 @@ import { basename, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  CONTROL_CLASSES,
+  HAIRLINE_CLASSES,
   checkAllCapsText,
   checkControlBorders,
   checkHairlineBorders,
@@ -92,6 +94,12 @@ describe('static design rules on samples', () => {
         breaches: 1,
       },
       {
+        name: 'literal fallback inside a token',
+        file: 'a.css',
+        source: 'a { color: var(--color-text-primary, white); }',
+        breaches: 1,
+      },
+      {
         name: 'tokens, transparent, inherit and currentColor',
         file: 'a.css',
         source:
@@ -137,6 +145,12 @@ describe('static design rules on samples', () => {
       },
       { name: 'round radius', file: 'a.css', source: 'a { border-radius: 50%; }', breaches: 1 },
       {
+        name: 'literal fallback inside a token',
+        file: 'a.css',
+        source: 'a { border-radius: var(--radius-sm, 4px); }',
+        breaches: 1,
+      },
+      {
         name: 'zero and tokens',
         file: 'a.css',
         source: 'a { border-radius: 0; } b { border-bottom-left-radius: var(--radius-sm); }',
@@ -166,6 +180,12 @@ describe('static design rules on samples', () => {
         breaches: 1,
       },
       {
+        name: 'literal easing fallback inside a token',
+        file: 'a.css',
+        source: 'a { animation: breathe 1s var(--motion-easing-snap, ease-in) infinite; }',
+        breaches: 1,
+      },
+      {
         name: 'easing token',
         file: 'a.css',
         source:
@@ -190,6 +210,13 @@ describe('static design rules on samples', () => {
         breaches: 1,
       },
       {
+        name: 'literal duration fallback inside a token',
+        file: 'a.css',
+        source:
+          'a { animation: slam var(--motion-duration-slam, 400ms) var(--motion-easing-snap) 1; }',
+        breaches: 1,
+      },
+      {
         name: 'duration token',
         file: 'a.css',
         source: 'a { animation: slam var(--motion-duration-slam) var(--motion-easing-snap) 1; }',
@@ -211,6 +238,12 @@ describe('static design rules on samples', () => {
         name: 'literal rotate in a keyframe',
         file: 'a.css',
         source: '@keyframes shake { 50% { transform: rotate(-2.5deg); } }',
+        breaches: 1,
+      },
+      {
+        name: 'literal angle fallback inside a tilt token',
+        file: 'a.css',
+        source: 'a { transform: rotate(var(--tilt-stamp, 3deg)); }',
         breaches: 1,
       },
       {
@@ -400,6 +433,26 @@ describe('static design rules on samples', () => {
         breaches: 0,
       },
       {
+        name: 'transition none does not cover an animation',
+        sheets: [
+          {
+            file: 'a.css',
+            text: '.spin { animation: spin 1s infinite; } @media (prefers-reduced-motion: reduce) { .spin { transition: none; } }',
+          },
+        ],
+        breaches: 1,
+      },
+      {
+        name: 'no-preference does not count as a fallback',
+        sheets: [
+          {
+            file: 'a.css',
+            text: '.spin { animation: spin 1s infinite; } @media (prefers-reduced-motion: no-preference) { .spin { animation: none; } }',
+          },
+        ],
+        breaches: 1,
+      },
+      {
         name: 'fallback in another file',
         sheets: [
           { file: 'a.css', text: '.spin { animation: spin 1s infinite; }' },
@@ -475,21 +528,13 @@ describe('static design rules on the real files', () => {
   });
 
   it('S11 finds a resting border for every named card class', () => {
-    const named = [
-      'option-card',
-      'notice',
-      'mute-chip',
-      'multiplier-chip__label',
-      'reconnect-notice',
-    ];
     const found = new Set(cssFiles.flatMap((file) => classesWithRestingBorder(file.text)));
-    expect(named.filter((name) => !found.has(name))).toEqual([]);
+    expect(HAIRLINE_CLASSES.filter((name) => !found.has(name))).toEqual([]);
   });
 
   it('S11 finds a resting border for every control class', () => {
-    const named = ['input', 'score-edit__field'];
     const found = new Set(cssFiles.flatMap((file) => classesWithRestingBorder(file.text)));
-    expect(named.filter((name) => !found.has(name))).toEqual([]);
+    expect(CONTROL_CLASSES.filter((name) => !found.has(name))).toEqual([]);
   });
 
   it('S12 has no inline styles in screens', () => {
