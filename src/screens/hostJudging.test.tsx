@@ -466,6 +466,28 @@ describe('score edit', () => {
       expect(actions.editScore).not.toHaveBeenCalled();
     });
 
+    it('shows the notice as visible text and drops it once the next question opens', () => {
+      const { show } = renderHost(locked());
+      press(editButton('Ada'));
+
+      show(
+        withBase(idleRoom([player('a', 'Ada', 6), ben]), {
+          started: true,
+          opening: 1,
+          lastJudgment: lastCorrect,
+        }),
+      );
+
+      const notice = screen.getByText('Score changed to 6. Edit again if needed.');
+      expect(notice).toBeVisible();
+      expect(notice).toHaveAttribute('role', 'status');
+      expect(notice).not.toHaveClass('visually-hidden');
+
+      show(withBase(armedRoom([player('a', 'Ada', 6), ben]), { opening: 2 }));
+
+      expect(screen.queryByText(/Score changed/)).toBeNull();
+    });
+
     it('closes after an undo and says so', () => {
       const { actions, show } = renderHost(
         withBase(idleRoom([player('a', 'Ada', 6), ben]), {
@@ -515,6 +537,7 @@ describe('score edit keyboard', () => {
         <ScoreEditControl
           name="Ada"
           score={5}
+          opening={1}
           guard={{ accepts: () => true, restart: vi.fn() }}
           onConfirm={vi.fn()}
         />

@@ -81,7 +81,9 @@ function Scores({ room, onRemove, onEditScore, guard }: ScoresProps) {
       barred={barsInForce(room)}
       players={room.players}
       onRemove={room.phase === 'over' ? undefined : onRemove}
-      scoreEdit={room.phase === 'over' ? undefined : { guard, onEdit: onEditScore }}
+      scoreEdit={
+        room.phase === 'over' ? undefined : { guard, opening: room.opening, onEdit: onEditScore }
+      }
     />
   );
 }

@@ -16,7 +16,11 @@ type StandingsProps = {
   readonly onRemove?: ((playerId: PlayerId) => void) | undefined;
   // The host taps a score to set it by hand.
   readonly scoreEdit?:
-    | { readonly guard: PressGuard; readonly onEdit: (playerId: PlayerId, score: number) => void }
+    | {
+        readonly guard: PressGuard;
+        readonly opening: number;
+        readonly onEdit: (playerId: PlayerId, score: number) => void;
+      }
     | undefined;
 };
 
@@ -87,6 +91,7 @@ export function Standings({
               <ScoreEditControl
                 name={name}
                 score={score}
+                opening={scoreEdit.opening}
                 guard={scoreEdit.guard}
                 onConfirm={(next) => {
                   scoreEdit.onEdit(playerId, next);

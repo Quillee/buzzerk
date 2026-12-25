@@ -431,8 +431,18 @@
   cursor: pointer;
 }
 
-.standings__row:has(.score-edit) {
+.standings__row:has(.score-edit),
+.standings__row:has(.score-edit__notice:not(:empty)) {
   flex-wrap: wrap;
+}
+
+.score-edit__notice {
+  flex: 1 0 100%;
+  color: var(--color-text-muted);
+}
+
+.score-edit__notice:empty {
+  position: absolute;
 }
 
 .score-edit__field {

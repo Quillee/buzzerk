@@ -9,6 +9,7 @@ const WHOLE_SCORE = /^\d{1,4}$/;
 type ScoreEditControlProps = {
   readonly name: string;
   readonly score: number;
+  readonly opening: number;
   readonly guard: PressGuard;
   readonly onConfirm: (score: number) => void;
 };
@@ -20,16 +21,28 @@ export function parseScoreInput(text: string): number | null {
   return score <= MAX_SCORE ? score : null;
 }
 
-export function ScoreEditControl({ name, score, guard, onConfirm }: ScoreEditControlProps) {
+export function ScoreEditControl({
+  name,
+  score,
+  opening,
+  guard,
+  onConfirm,
+}: ScoreEditControlProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [isRefused, setIsRefused] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shownScore, setShownScore] = useState(score);
+  const [shownOpening, setShownOpening] = useState(opening);
   const openRef = useRef<HTMLButtonElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const wasEditing = useRef(false);
   const hintId = useId();
   const isEditing = draft !== null;
+
+  if (shownOpening !== opening) {
+    setShownOpening(opening);
+    setNotice(null);
+  }
 
   // The number being edited is out of date once the score moves, so it is never sent.
   if (shownScore !== score) {
@@ -64,7 +77,7 @@ export function ScoreEditControl({ name, score, guard, onConfirm }: ScoreEditCon
           {score}
           <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
         </button>
-        <span role="status" className="visually-hidden">
+        <span role="status" className="score-edit__notice">
           {notice}
         </span>
       </>
