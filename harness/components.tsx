@@ -7,12 +7,14 @@ import { createRoot } from 'react-dom/client';
 import { createStore } from 'zustand/vanilla';
 import { DEFAULT_ROOM_SETTINGS, type RoomCode, type RoomState } from '../src/domain/types';
 import { HostScreen } from '../src/screens/HostScreen';
-import type { HostState } from '../src/session/hostStore';
+import type { HostPersistence, HostState } from '../src/session/hostStore';
 import { createFakeSound } from '../src/app/fakeSound';
+import { STATE_VIEWS } from './states';
 
 declare global {
   interface Window {
     showHostRoom?: (room: RoomState) => void;
+    showHostPersistence?: (persistence: HostPersistence) => void;
   }
 }
 
@@ -160,8 +162,12 @@ const hostStore = createStore<HostState>()(() => ({
 window.showHostRoom = (room) => {
   hostStore.setState({ room });
 };
+window.showHostPersistence = (persistence) => {
+  hostStore.setState({ persistence });
+};
 
 const VIEWS: Readonly<Record<string, () => ReactNode>> = {
+  ...STATE_VIEWS,
   waiting: () => (
     <BuzzerState
       status={<p className="status-text">Waiting for the host</p>}
