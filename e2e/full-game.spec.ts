@@ -81,7 +81,7 @@ test('one host and three players play from lobby to game over, again, and close'
       '2Ben0 points',
       '2Cat0 points',
     ]);
-    await expectText([ada, ben, cat], 'Ada answered correctly: 1 point');
+    await expectText([ada, ben, cat], 'Ada answered correctly: +1 point');
     await expect(rows(ada, 'Standings')).toHaveText([
       '1AdaYou1 point',
       '2Ben0 points',
@@ -121,7 +121,7 @@ test('one host and three players play from lobby to game over, again, and close'
       await expectText([ada, ben, late], 'Cat buzzed first');
       await expectWinner(host, 'Cat');
       await press(host, 'Correct');
-      await expectText([ada, ben, cat, late], 'Cat answered correctly: 1 point');
+      await expectText([ada, ben, cat, late], 'Cat answered correctly: +1 point');
       return late;
     });
   const everyone = [ada, ben, cat, dan];
@@ -170,12 +170,12 @@ test('one host and three players play from lobby to game over, again, and close'
     await expectText([dan], "You're up!");
     await expectText([ada, ben, cat], 'Dan buzzed first');
     await press(host, 'Correct');
-    await expectText(everyone, 'Dan answered correctly: 1 point');
+    await expectText(everyone, 'Dan answered correctly: +1 point');
   });
 
   await test.step('three players tie and everyone sees the final standings', async () => {
     await press(host, 'End game');
-    await expectText(everyone, 'Dan answered correctly: 1 point');
+    await expectText(everyone, 'Dan answered correctly: +1 point');
     await press(host, 'Press again to end game');
 
     await expect(status(host)).toContainText('Game over');
@@ -212,7 +212,7 @@ test('one host and three players play from lobby to game over, again, and close'
     await buzzButton(ben).click();
     await expectWinner(host, 'Ben');
     await press(host, 'Correct');
-    await expectText(everyone, 'Ben answered correctly: 1 point');
+    await expectText(everyone, 'Ben answered correctly: +1 point');
     await press(host, 'End game');
     await press(host, 'Press again to end game');
     await expect(status(host)).toContainText('Ben wins');
@@ -273,7 +273,7 @@ test('a host and a player play a game with the keyboard only', async ({ browser 
   await expectText([ada], "You're up!");
   await expectWinner(host, 'Ada');
   await pressKey('Correct', 'Space');
-  await expectText([ada], 'Ada answered correctly: 1 point');
+  await expectText([ada], 'Ada answered correctly: +1 point');
 
   await pressKey('End game', 'Enter');
   await expect(control(host, 'Press again to end game')).toBeFocused();
@@ -326,5 +326,5 @@ test('the animated screens do not block a judged round', async ({ browser }) => 
 
   await press(host, 'Correct');
   await expect(rows(host, 'Standings')).toHaveText(['1Ben1 point', '2Ada0 points']);
-  await expectText([ada, ben], 'Ben answered correctly: 1 point');
+  await expectText([ada, ben], 'Ben answered correctly: +1 point');
 });
