@@ -5,3 +5,4 @@ test-results
 yarn.lock
 src/routeTree.gen.ts
 *.md
+.claude

@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'src/routeTree.gen.ts', 'playwright-report', 'test-results'],
+    ignores: ['dist', 'src/routeTree.gen.ts', 'playwright-report', 'test-results', '.claude'],
   },
   eslint.configs.recommended,
   tseslint.configs.recommended,
