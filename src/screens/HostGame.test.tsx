@@ -103,7 +103,7 @@ describe('host phases', () => {
   });
 
   it.each([
-    [afterCorrect, 'Ada answered correctly 1 point'],
+    [afterCorrect, 'Ada answered correctly +1 point'],
     [between({ lastJudgment: judged('c', 'incorrect') }), 'Cat answered incorrectly Nobody'],
     [between(), 'Question ended'],
     [reopened, 'Buzzer is open Ada answered incorrectly'],
@@ -112,6 +112,34 @@ describe('host phases', () => {
     renderHost(room);
 
     expect(status()).toHaveTextContent(text);
+  });
+
+  it.each([
+    [1, 'Ada answered correctly +1 point'],
+    [2, 'Ada answered correctly +2 points'],
+    [3, 'Ada answered correctly +3 points'],
+  ])('says a correct judgment gave %i point(s) on the shared display', (points, text) => {
+    renderHost(between({ lastJudgment: { playerId: ada.id, verdict: 'correct', points } }));
+
+    expect(status()).toHaveTextContent(text);
+  });
+
+  it('gives no points text on the shared display after a wrong answer', () => {
+    renderHost(between({ lastJudgment: judged('c', 'incorrect') }));
+
+    expect(status()).toHaveTextContent('Cat answered incorrectly Nobody else can buzz');
+    expect(status().textContent).not.toMatch(/[+]\d|points?/);
+  });
+
+  it.each([
+    ['lockOutAndReopen', 'Lock out and re-open: a wrong answer locks that player out.'],
+    ['wrongEndsQuestion', 'Wrong answer ends the question: nobody else gets a turn.'],
+  ] as const)('shows the %s rule on the shared display', (rebuzzRule, text) => {
+    const { show } = renderHost(withBase(idleRoom(everyone), { settings: { rebuzzRule } }));
+    expect(screen.getByText(text)).toBeVisible();
+
+    show(withBase(armedRoom(everyone), { settings: { rebuzzRule } }));
+    expect(screen.getByText(text)).toBeVisible();
   });
 
   it.each([

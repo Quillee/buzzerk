@@ -96,7 +96,7 @@ const BUZZER_STATES: readonly (readonly [string, RoomState, string])[] = [
   [
     'between-right',
     idle({ lastJudgment: { playerId: RIVAL, verdict: 'correct', points: 1 } }),
-    `${WIDE_NAME} answered correctly: 1 point`,
+    `${WIDE_NAME} answered correctly: +1 point`,
   ],
   ['between-nobody', idle({ lastJudgment: wrong(ME) }), 'Nobody got it'],
   ['between-ended', idle(), 'Question ended'],

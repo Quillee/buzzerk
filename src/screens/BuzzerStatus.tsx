@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { BuzzerView, LastResult } from './buzzerView';
 import { verdictWords } from './gameText';
-import { pointsText } from './pointsText';
+import { gainText } from './pointsText';
 
 export function BuzzerStatus({ view }: { readonly view: BuzzerView }) {
   switch (view.kind) {
@@ -58,7 +58,7 @@ function BetweenStatus({ last }: { readonly last: LastResult | null }) {
     case 'correct':
       return (
         <StatusLines
-          main={`${last.name} ${verdictWords(last.verdict)}: ${pointsText(last.points)}`}
+          main={`${last.name} ${verdictWords(last.verdict)}: ${gainText(last.points)}`}
         />
       );
     case 'incorrect':

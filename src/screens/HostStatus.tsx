@@ -2,7 +2,7 @@ import { winnersOf } from '../domain/ranking';
 import type { Judgment, Player, RoomState, Standing } from '../domain/types';
 import { findWinnerName } from './buzzerView';
 import { verdictWords, winnersText } from './gameText';
-import { pointsText } from './pointsText';
+import { gainText } from './pointsText';
 
 const LONG_NAME_WIDTH = 12;
 const MANY_WINNERS = 4;
@@ -87,7 +87,7 @@ function isLong(name: string): boolean {
 
 function consequenceText({ verdict, points }: Judgment): string {
   if (verdict === 'incorrect') return 'Nobody else can buzz';
-  return pointsText(points);
+  return gainText(points);
 }
 
 function GameResult({ standings }: { readonly standings: readonly Standing[] }) {

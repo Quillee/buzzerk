@@ -5,6 +5,7 @@ import { toStandings } from '../domain/ranking';
 import { BuzzerStatus } from './BuzzerStatus';
 import { deriveBuzzerView, type BuzzerView } from './buzzerView';
 import { PlayerList } from './PlayerList';
+import { ruleText } from './ruleText';
 import { ScreenHeading } from './ScreenHeading';
 import { Standings } from './Standings';
 import { useBuzzPress } from './useBuzzPress';
@@ -73,6 +74,7 @@ export function BuzzerScreen({ store, offline = false }: BuzzerScreenProps) {
             players={room?.players ?? []}
           />
         ) : null}
+        {room === null ? null : <p className="status-text">{ruleText(room.settings.rebuzzRule)}</p>}
       </main>
     </>
   );

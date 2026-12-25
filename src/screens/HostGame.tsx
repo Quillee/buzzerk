@@ -6,6 +6,7 @@ import type { HostStore } from '../session/hostStore';
 import { HostControls } from './HostControls';
 import { HostStatus } from './HostStatus';
 import { PlayerList } from './PlayerList';
+import { ruleText } from './ruleText';
 import { Standings } from './Standings';
 import { useKeptFocus } from './useKeptFocus';
 import { usePressGuard } from './usePressGuard';
@@ -48,6 +49,7 @@ export function HostGame({ store, joinUrl }: HostGameProps) {
       <div className="game-layout__standings">
         <p className="status-text">{`${room.players.length} of ${MAX_PLAYERS} players`}</p>
         <Scores room={room} onRemove={actions.removePlayer} />
+        <p className="status-text">{ruleText(room.settings.rebuzzRule)}</p>
       </div>
     </div>
   );

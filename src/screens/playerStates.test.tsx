@@ -190,7 +190,7 @@ describe('player between questions', () => {
   it('says who was right and shows the standings with the own row marked', () => {
     const { container } = show(between(judged(ann.id, 'correct', 1)));
 
-    expect(paragraphs(container)).toEqual(['Ann answered correctly: 1 point']);
+    expect(paragraphs(container)).toEqual(['Ann answered correctly: +1 point']);
     const rows = within(standings()).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
       '1MiaYou2 points',

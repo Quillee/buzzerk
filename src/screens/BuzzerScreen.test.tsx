@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Judgment, RoomSettings, RoomState } from '../domain/types';
 import { BuzzerScreen } from './BuzzerScreen';
 import {
   armedRoom,
@@ -384,5 +385,59 @@ describe('BuzzerScreen between questions', () => {
 
     expect(within(screen.getByRole('list', { name: 'Standings' })).getByText('away')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('BuzzerScreen points and rule text', () => {
+  const withRule = (room: RoomState, rebuzzRule: RoomSettings['rebuzzRule']): RoomState =>
+    ({ ...room, settings: { rebuzzRule } }) as RoomState;
+  const judgedBy = (judgment: Judgment): RoomState =>
+    ({ ...idleRoom([alice, bob]), started: true, opening: 1, lastJudgment: judgment }) as RoomState;
+
+  it.each([
+    [1, 'Alice answered correctly: +1 point'],
+    [2, 'Alice answered correctly: +2 points'],
+    [3, 'Alice answered correctly: +3 points'],
+  ])('says a correct judgment gave %i point(s) in the between screen', (points, text) => {
+    renderBuzzer({
+      status: 'connected',
+      playerId: bob.id,
+      room: judgedBy({ playerId: alice.id, verdict: 'correct', points }),
+    });
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('gives no points text after a wrong answer', () => {
+    const { container } = renderBuzzer({
+      status: 'connected',
+      playerId: bob.id,
+      room: judgedBy({ playerId: alice.id, verdict: 'incorrect', points: 0 }),
+    });
+
+    expect(screen.getByText('Nobody got it')).toBeInTheDocument();
+    expect(container.querySelector('.buzzer-status')).not.toHaveTextContent(/[+]\d|points?/);
+  });
+
+  it.each([
+    ['lockOutAndReopen', 'Lock out and re-open: a wrong answer locks that player out.'],
+    ['wrongEndsQuestion', 'Wrong answer ends the question: nobody else gets a turn.'],
+  ] as const)('shows the %s rule while waiting, armed and between questions', (rule, text) => {
+    const { store } = renderBuzzer({
+      status: 'connected',
+      playerId: alice.id,
+      room: withRule(idleRoom([alice, bob]), rule),
+    });
+    expect(screen.getByText(text)).toBeInTheDocument();
+
+    act(() => store.setState({ room: withRule(armedRoom([alice, bob]), rule) }));
+    expect(screen.getByText(text)).toBeInTheDocument();
+
+    act(() =>
+      store.setState({
+        room: withRule(judgedBy({ playerId: bob.id, verdict: 'incorrect', points: 0 }), rule),
+      }),
+    );
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
