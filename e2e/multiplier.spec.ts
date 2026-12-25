@@ -77,6 +77,21 @@ test('12 players at 1280x720 keep the chips and Correct on screen without scroll
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test('each multiplier chip is at least 44 px square', async ({ browser }) => {
+  const { host, code } = await hostRoom(browser, { viewport: WIDE });
+  const ada = await joinPlayer(browser, code, 'Ada');
+
+  await press(host, 'Arm buzzer');
+  await buzz(ada);
+
+  for (const chip of ['1x', '2x', '3x']) {
+    const box = await host.getByRole('radio', { name: chip }).boundingBox();
+    if (box === null) throw new Error(`The ${chip} chip is not on the page`);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test('ArrowRight moves the chip choice and Correct follows it', async ({ browser }) => {
   const { host, code } = await hostRoom(browser, { viewport: WIDE });
   const ada = await joinPlayer(browser, code, 'Ada');

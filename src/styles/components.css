@@ -400,7 +400,7 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-width: 2.5rem;
+  min-width: 2.75rem;
   min-height: 2.75rem;
   border: 1px solid var(--color-border-hairline);
   border-radius: var(--radius-sm);

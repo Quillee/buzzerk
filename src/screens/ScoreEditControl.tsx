@@ -35,6 +35,8 @@ export function ScoreEditControl({
   const [shownOpening, setShownOpening] = useState(opening);
   const openRef = useRef<HTMLButtonElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
+  const [editorHasFocus, setEditorHasFocus] = useState(false);
+  const [focusOnScoreChange, setFocusOnScoreChange] = useState(false);
   const wasEditing = useRef(false);
   const hintId = useId();
   const isEditing = draft !== null;
@@ -48,6 +50,7 @@ export function ScoreEditControl({
   if (shownScore !== score) {
     setShownScore(score);
     if (isEditing) {
+      setFocusOnScoreChange(editorHasFocus);
       setDraft(null);
       setNotice(`Score changed to ${score}. Edit again if needed.`);
     }
@@ -55,9 +58,17 @@ export function ScoreEditControl({
 
   useEffect(() => {
     if (isEditing) fieldRef.current?.focus();
-    else if (wasEditing.current && notice === null) openRef.current?.focus();
+    else if (wasEditing.current && (notice === null || focusOnScoreChange)) {
+      openRef.current?.focus();
+    }
     wasEditing.current = isEditing;
-  }, [isEditing, notice]);
+  }, [isEditing, notice, focusOnScoreChange]);
+
+  const noticeRegion = (
+    <span role="status" className="score-edit__notice">
+      {notice}
+    </span>
+  );
 
   if (draft === null) {
     return (
@@ -77,9 +88,7 @@ export function ScoreEditControl({
           {score}
           <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
         </button>
-        <span role="status" className="score-edit__notice">
-          {notice}
-        </span>
+        {noticeRegion}
       </>
     );
   }
@@ -101,54 +110,63 @@ export function ScoreEditControl({
   }
 
   return (
-    <div
-      role="group"
-      aria-label={`Edit ${name}'s score`}
-      className="remove-ask score-edit"
-      onKeyDown={closeOnEscape}
-    >
-      <input
-        ref={fieldRef}
-        type="text"
-        inputMode="numeric"
-        autoComplete="off"
-        className="score-edit__field"
-        aria-label={`${name}'s score`}
-        aria-describedby={hintId}
-        aria-invalid={isRefused}
-        value={draft}
-        onChange={(event) => {
-          setIsRefused(false);
-          setDraft(event.target.value);
+    <>
+      <div
+        role="group"
+        aria-label={`Edit ${name}'s score`}
+        className="remove-ask score-edit"
+        onKeyDown={closeOnEscape}
+        onFocus={() => {
+          setEditorHasFocus(true);
         }}
-      />
-      <span id={hintId} className="remove-ask__question">
-        This cannot be undone. Set the old score again to put it back.
-      </span>
-      {isRefused ? (
-        <span role="alert" className="score-edit__error">
-          {`Enter a whole number from 0 to ${MAX_SCORE}.`}
+        onBlur={() => {
+          setEditorHasFocus(false);
+        }}
+      >
+        <input
+          ref={fieldRef}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          className="score-edit__field"
+          aria-label={`${name}'s score`}
+          aria-describedby={hintId}
+          aria-invalid={isRefused}
+          value={draft}
+          onChange={(event) => {
+            setIsRefused(false);
+            setDraft(event.target.value);
+          }}
+        />
+        <span id={hintId} className="remove-ask__question">
+          This cannot be undone. Set the old score again to put it back.
         </span>
-      ) : null}
-      <GuardedButton
-        guard={guard}
-        className="score-edit__confirm"
-        settleMs={DOUBLE_CLICK_SETTLE_MS}
-        onPress={confirm}
-      >
-        <span aria-hidden="true">Set score</span>
-        <span className="visually-hidden">{`Set ${name}'s score`}</span>
-      </GuardedButton>
-      <button
-        type="button"
-        className="button"
-        aria-label={`Cancel editing ${name}'s score`}
-        onClick={() => {
-          setDraft(null);
-        }}
-      >
-        Cancel
-      </button>
-    </div>
+        {isRefused ? (
+          <span role="alert" className="score-edit__error">
+            {`Enter a whole number from 0 to ${MAX_SCORE}.`}
+          </span>
+        ) : null}
+        <GuardedButton
+          guard={guard}
+          className="score-edit__confirm"
+          settleMs={DOUBLE_CLICK_SETTLE_MS}
+          onPress={confirm}
+        >
+          <span aria-hidden="true">Set score</span>
+          <span className="visually-hidden">{`Set ${name}'s score`}</span>
+        </GuardedButton>
+        <button
+          type="button"
+          className="button"
+          aria-label={`Cancel editing ${name}'s score`}
+          onClick={() => {
+            setDraft(null);
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+      {noticeRegion}
+    </>
   );
 }

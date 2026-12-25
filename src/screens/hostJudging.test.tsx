@@ -551,3 +551,53 @@ describe('score edit keyboard', () => {
     expect(outside).not.toHaveBeenCalled();
   });
 });
+
+describe('score edit focus and notice', () => {
+  const noGuard = { accepts: () => true, restart: vi.fn() };
+  const editorBeside = (score: number) => (
+    <>
+      <ScoreEditControl name="Ada" score={score} opening={1} guard={noGuard} onConfirm={vi.fn()} />
+      <button type="button">Outside</button>
+    </>
+  );
+  const editButton = () => screen.getByRole('button', { name: "Edit Ada's score" });
+
+  it('returns focus to the score button when the score changes while focus is in the editor', () => {
+    const { rerender } = render(editorBeside(5));
+    fireEvent.click(editButton());
+    expect(screen.getByRole('textbox')).toHaveFocus();
+
+    rerender(editorBeside(6));
+
+    expect(editButton()).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('Score changed to 6.');
+  });
+
+  it('leaves focus where it is when the score changes while focus is outside the editor', () => {
+    const { rerender } = render(editorBeside(5));
+    fireEvent.click(editButton());
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    act(() => outside.focus());
+
+    rerender(editorBeside(6));
+
+    expect(outside).toHaveFocus();
+    expect(editButton()).not.toHaveFocus();
+  });
+
+  it('keeps the same notice region mounted across opening and closing the editor', () => {
+    const { rerender } = render(editorBeside(5));
+    const region = screen.getByRole('status');
+
+    fireEvent.click(editButton());
+    expect(screen.getByRole('status')).toBe(region);
+
+    fireEvent.click(screen.getByRole('button', { name: "Cancel editing Ada's score" }));
+    expect(screen.getByRole('status')).toBe(region);
+
+    fireEvent.click(editButton());
+    rerender(editorBeside(6));
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('Score changed to 6. Edit again if needed.');
+  });
+});
