@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { wouldPassCap } from '../domain/judgment';
 import { reduceRoom } from '../domain/reducer';
 import {
   MAX_SCORE,
@@ -12,6 +13,7 @@ import { armedRoom, createFakeHostStore, idleRoom, lockedRoom, player } from './
 import { CONFIRM_EXPIRES_MS } from './GuardedButton';
 import { HostScreen } from './HostScreen';
 import { ScreenFocusProvider } from './ScreenHeading';
+import { ScoreEditControl } from './ScoreEditControl';
 import { DOUBLE_CLICK_SETTLE_MS, PRESS_SETTLE_MS } from './usePressGuard';
 
 const withBase = (room: RoomState, base: Partial<RoomState>): RoomState =>
@@ -74,6 +76,14 @@ describe('multiplier chips', () => {
     expect(chip('1x')).toBeChecked();
     expect(chip('2x')).not.toBeChecked();
     expect(chip('3x')).not.toBeChecked();
+  });
+
+  it('puts the three chips in one radio group by sharing a name', () => {
+    renderHost(locked());
+
+    const names = MULTIPLIERS.map((value) => chip(`${value}x`).getAttribute('name'));
+    expect(names[0]).toBeTruthy();
+    expect(new Set(names).size).toBe(1);
   });
 
   it.each([
@@ -231,6 +241,26 @@ describe('score cap', () => {
     expect(screen.queryByText(/9999/)).toBeNull();
   });
 
+  it('announces the reason through a polite status when Correct becomes disabled', () => {
+    renderHost(nearCap(MAX_SCORE - 2));
+    const judge = chip('1x').closest<HTMLElement>('.host-controls__judge');
+    const status = within(judge as HTMLElement).getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+
+    chooseChip('3x');
+
+    expect(status).toHaveTextContent(/Scores stop at 9999/);
+    chooseChip('2x');
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it('shares the cap rule with the reducer for every multiplier', () => {
+    expect(wouldPassCap(MAX_SCORE - 3, 3)).toBe(false);
+    expect(wouldPassCap(MAX_SCORE - 2, 3)).toBe(true);
+    expect(wouldPassCap(MAX_SCORE - 1, 2)).toBe(true);
+    expect(wouldPassCap(MAX_SCORE, 1)).toBe(true);
+  });
+
   it('does not judge a disabled Correct, and Incorrect still works', () => {
     const { actions } = renderHost(nearCap(MAX_SCORE));
 
@@ -357,6 +387,9 @@ describe('score edit', () => {
     ['0', 0],
     ['9999', 9999],
     ['007', 7],
+    [' 5', 5],
+    ['5 ', 5],
+    [' 12 ', 12],
   ])('accepts %j', (value, score) => {
     const { actions } = renderHost(started());
 
@@ -377,5 +410,121 @@ describe('score edit', () => {
 
     expect(actions.editScore).toHaveBeenCalledExactlyOnceWith('b', 8);
     expect(chip('2x')).toBeChecked();
+  });
+
+  it('keeps the confirm press guarded for the double-click settle, not the short one', () => {
+    const { actions } = renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.change(field(), { target: { value: '9' } });
+    wait(PRESS_SETTLE_MS + 50);
+    press(screen.getByRole('button', { name: "Set Ada's score" }));
+    expect(actions.editScore).not.toHaveBeenCalled();
+
+    wait(DOUBLE_CLICK_SETTLE_MS - PRESS_SETTLE_MS);
+    press(screen.getByRole('button', { name: "Set Ada's score" }));
+    expect(actions.editScore).toHaveBeenCalledExactlyOnceWith('a', 9);
+  });
+
+  it('clears the refusal once the host types again', () => {
+    renderHost(started());
+
+    press(editButton('Ada'));
+    fireEvent.change(field(), { target: { value: 'abc' } });
+    settledPress("Set Ada's score");
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(field()).toBeInvalid();
+
+    fireEvent.change(field(), { target: { value: '12' } });
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(field()).toBeValid();
+  });
+
+  describe('when the score changes while the editor is open', () => {
+    const lastCorrect = judgment('correct', 1);
+
+    it('closes after a Correct, says so and sends nothing stale', () => {
+      const { actions, show } = renderHost(locked());
+      press(editButton('Ada'));
+      expect(field()).toHaveValue('5');
+
+      show(
+        withBase(idleRoom([player('a', 'Ada', 6), ben]), {
+          started: true,
+          opening: 1,
+          lastJudgment: lastCorrect,
+        }),
+      );
+
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.queryByRole('button', { name: "Set Ada's score" })).toBeNull();
+      expect(screen.getByText(/^Score changed to/)).toHaveTextContent(
+        'Score changed to 6. Edit again if needed.',
+      );
+      expect(editButton('Ada')).toHaveTextContent('6');
+      expect(actions.editScore).not.toHaveBeenCalled();
+    });
+
+    it('closes after an undo and says so', () => {
+      const { actions, show } = renderHost(
+        withBase(idleRoom([player('a', 'Ada', 6), ben]), {
+          started: true,
+          opening: 1,
+          lastJudgment: lastCorrect,
+        }),
+      );
+      press(editButton('Ada'));
+      expect(field()).toHaveValue('6');
+
+      show(started());
+
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.getByText(/^Score changed to/)).toHaveTextContent(
+        'Score changed to 5. Edit again if needed.',
+      );
+      expect(actions.editScore).not.toHaveBeenCalled();
+    });
+
+    it('leaves another player editor open and clears the notice on the next edit', () => {
+      const { show } = renderHost(locked());
+      press(editButton('Ben'));
+
+      show(
+        withBase(idleRoom([player('a', 'Ada', 6), ben]), {
+          started: true,
+          opening: 1,
+          lastJudgment: lastCorrect,
+        }),
+      );
+      expect(field()).toHaveValue('2');
+
+      show(started([player('a', 'Ada', 6), player('b', 'Ben', 3)]));
+      expect(screen.getByText(/^Score changed to/)).toHaveTextContent('Score changed to 3');
+      press(editButton('Ben'));
+      expect(screen.queryByText(/Score changed/)).toBeNull();
+    });
+  });
+});
+
+describe('score edit keyboard', () => {
+  it('keeps Escape inside the editor', () => {
+    const outside = vi.fn();
+    render(
+      <div onKeyDown={outside}>
+        <ScoreEditControl
+          name="Ada"
+          score={5}
+          guard={{ accepts: () => true, restart: vi.fn() }}
+          onConfirm={vi.fn()}
+        />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: "Edit Ada's score" }));
+
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(outside).not.toHaveBeenCalled();
   });
 });

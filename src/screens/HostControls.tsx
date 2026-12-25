@@ -1,11 +1,6 @@
 import { useId, useState, type ComponentProps } from 'react';
-import {
-  MAX_SCORE,
-  MULTIPLIERS,
-  POINTS_PER_CORRECT,
-  type Multiplier,
-  type RoomState,
-} from '../domain/types';
+import { wouldPassCap } from '../domain/judgment';
+import { MAX_SCORE, MULTIPLIERS, type Multiplier, type RoomState } from '../domain/types';
 import type { HostState } from '../session/hostStore';
 import { ConfirmButton, GuardedButton, type Confirmation } from './GuardedButton';
 import { DOUBLE_CLICK_SETTLE_MS, type PressGuard } from './usePressGuard';
@@ -95,14 +90,12 @@ type LockedRoom = Extract<RoomState, { phase: 'locked' }>;
 
 type JudgeControlsProps = Omit<HostControlsProps, 'room'> & { readonly room: LockedRoom };
 
-const passesCap = (score: number, multiplier: Multiplier) =>
-  score + multiplier * POINTS_PER_CORRECT > MAX_SCORE;
-
 function JudgeControls({ room, actions, guard }: JudgeControlsProps) {
   const [multiplier, setMultiplier] = useState<Multiplier>(1);
+  const groupName = useId();
   const reasonId = useId();
   const winner = room.players.find((player) => player.id === room.winnerId);
-  const isCapped = winner !== undefined && passesCap(winner.score, multiplier);
+  const isCapped = winner !== undefined && wouldPassCap(winner.score, multiplier);
   return (
     <div className="host-controls__judge">
       <GuardedButton
@@ -121,7 +114,7 @@ function JudgeControls({ room, actions, guard }: JudgeControlsProps) {
           <label key={value} className="multiplier-chip">
             <input
               type="radio"
-              name="multiplier"
+              name={groupName}
               className="multiplier-chip__input"
               checked={multiplier === value}
               onChange={() => {
@@ -141,11 +134,11 @@ function JudgeControls({ room, actions, guard }: JudgeControlsProps) {
       >
         Incorrect
       </GuardedButton>
-      {isCapped ? (
-        <p id={reasonId} className="host-controls__reason">
-          {`Scores stop at ${MAX_SCORE}. Choose a lower multiplier or edit the score.`}
-        </p>
-      ) : null}
+      <p id={reasonId} role="status" className="host-controls__reason">
+        {isCapped
+          ? `Scores stop at ${MAX_SCORE}. Choose a lower multiplier or edit the score.`
+          : null}
+      </p>
     </div>
   );
 }

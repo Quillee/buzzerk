@@ -371,6 +371,10 @@
   color: var(--color-text-muted);
 }
 
+.host-controls__reason:empty {
+  position: absolute;
+}
+
 .multiplier-chips {
   display: flex;
   flex: 0 0 auto;

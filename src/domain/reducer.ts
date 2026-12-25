@@ -1,3 +1,4 @@
+import { wouldPassCap } from './judgment';
 import { err, ok, type Result } from './result';
 import {
   DEFAULT_ROOM_SETTINGS,
@@ -258,7 +259,7 @@ function judge(state: RoomState, event: Extract<RoomEvent, { type: 'judged' }>):
   switch (event.verdict) {
     case 'correct':
       return isMultiplier(event.multiplier)
-        ? acceptAnswer(state, state.winnerId, event.multiplier * POINTS_PER_CORRECT)
+        ? acceptAnswer(state, state.winnerId, event.multiplier)
         : state;
     case 'incorrect':
       return event.multiplier === undefined ? refuseAnswer(state, state.winnerId, event.at) : state;
@@ -269,9 +270,10 @@ function judge(state: RoomState, event: Extract<RoomEvent, { type: 'judged' }>):
   }
 }
 
-function acceptAnswer(state: RoomState, winnerId: PlayerId, points: number): RoomState {
+function acceptAnswer(state: RoomState, winnerId: PlayerId, multiplier: Multiplier): RoomState {
   const winner = state.players.find((player) => player.id === winnerId);
-  if (winner === undefined || winner.score + points > MAX_SCORE) return state;
+  if (winner === undefined || wouldPassCap(winner.score, multiplier)) return state;
+  const points = multiplier * POINTS_PER_CORRECT;
   return {
     ...roomBase(state),
     players: state.players.map((player) =>

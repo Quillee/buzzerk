@@ -76,3 +76,50 @@ test('12 players at 1280x720 keep the chips and Correct on screen without scroll
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('ArrowRight moves the chip choice and Correct follows it', async ({ browser }) => {
+  const { host, code } = await hostRoom(browser, { viewport: WIDE });
+  const ada = await joinPlayer(browser, code, 'Ada');
+
+  await press(host, 'Arm buzzer');
+  await buzz(ada);
+  await host.getByRole('radio', { name: '1x' }).focus();
+  await host.keyboard.press('ArrowRight');
+
+  await expect(host.getByRole('radio', { name: '2x' })).toBeChecked();
+  await expect(control(host, 'Correct 2x')).toBeVisible();
+});
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 320, height: 568 },
+]) {
+  test(`the chips, Correct, Incorrect and the score editor fit at ${viewport.width}x${viewport.height}`, async ({
+    browser,
+  }) => {
+    const { host, code } = await hostRoom(browser, { viewport });
+    const ada = await joinPlayer(browser, code, 'Ada');
+
+    await press(host, 'Arm buzzer');
+    await buzz(ada);
+    await host.getByRole('button', { name: "Edit Ada's score" }).click();
+
+    const fits = [
+      ...['1x', '2x', '3x'].map((chip) => host.getByRole('radio', { name: chip })),
+      control(host, 'Correct'),
+      control(host, 'Incorrect'),
+      host.getByRole('textbox', { name: "Ada's score" }),
+      host.getByRole('button', { name: "Cancel editing Ada's score" }),
+    ];
+    for (const target of fits) {
+      const box = await target.boundingBox();
+      if (box === null) throw new Error('A control is not on the page');
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    }
+    const overflow = await host.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+}

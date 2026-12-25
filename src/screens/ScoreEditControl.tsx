@@ -14,42 +14,60 @@ type ScoreEditControlProps = {
 };
 
 export function parseScoreInput(text: string): number | null {
-  if (!WHOLE_SCORE.test(text)) return null;
-  const score = Number(text);
+  const trimmed = text.trim();
+  if (!WHOLE_SCORE.test(trimmed)) return null;
+  const score = Number(trimmed);
   return score <= MAX_SCORE ? score : null;
 }
 
 export function ScoreEditControl({ name, score, guard, onConfirm }: ScoreEditControlProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [isRefused, setIsRefused] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [shownScore, setShownScore] = useState(score);
   const openRef = useRef<HTMLButtonElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const wasEditing = useRef(false);
   const hintId = useId();
   const isEditing = draft !== null;
 
+  // The number being edited is out of date once the score moves, so it is never sent.
+  if (shownScore !== score) {
+    setShownScore(score);
+    if (isEditing) {
+      setDraft(null);
+      setNotice(`Score changed to ${score}. Edit again if needed.`);
+    }
+  }
+
   useEffect(() => {
     if (isEditing) fieldRef.current?.focus();
-    else if (wasEditing.current) openRef.current?.focus();
+    else if (wasEditing.current && notice === null) openRef.current?.focus();
     wasEditing.current = isEditing;
-  }, [isEditing]);
+  }, [isEditing, notice]);
 
   if (draft === null) {
     return (
-      <button
-        ref={openRef}
-        type="button"
-        className="standings__score standings__score--edit"
-        aria-label={`Edit ${name}'s score`}
-        onClick={() => {
-          guard.restart();
-          setIsRefused(false);
-          setDraft(String(score));
-        }}
-      >
-        {score}
-        <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
-      </button>
+      <>
+        <button
+          ref={openRef}
+          type="button"
+          className="standings__score standings__score--edit"
+          aria-label={`Edit ${name}'s score`}
+          onClick={() => {
+            guard.restart();
+            setIsRefused(false);
+            setNotice(null);
+            setDraft(String(score));
+          }}
+        >
+          {score}
+          <span className="visually-hidden">{` ${pointsUnit(score)}`}</span>
+        </button>
+        <span role="status" className="visually-hidden">
+          {notice}
+        </span>
+      </>
     );
   }
 
