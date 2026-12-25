@@ -195,7 +195,7 @@
   }
 
   .screen--buzzer .player-list {
-    padding-top: 3rem;
+    padding-top: var(--space-6);
   }
 }
 
@@ -227,18 +227,15 @@
 }
 
 .host-game__count {
-  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: 1.75rem;
 }
 
 .host-game__count .status-text {
   margin: 0;
-}
-
-.host-game__count .mute-chip {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
 }
 
 .host-game__join {
@@ -444,6 +441,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-1);
+  min-width: var(--mute-chip-width);
   min-height: 2.75rem;
   padding: 0 var(--space-3) 0 var(--space-2);
   border: 1px solid var(--color-border-hairline);
@@ -657,7 +655,7 @@
 
 /* The mute chip sits in the top corner, so the score line keeps clear of it. */
 .screen--buzzer .player-score {
-  padding-inline-end: 7.5rem;
+  padding-inline-end: calc(var(--mute-chip-width) + var(--space-3));
 }
 
 .screen--buzzer > .mute-chip {
@@ -666,16 +664,36 @@
   right: max(var(--space-3), env(safe-area-inset-right));
 }
 
+@media (max-width: 19.9rem),
+  (orientation: landscape) and (max-width: 34rem) and (max-height: 500px) {
+  .screen--buzzer {
+    --mute-chip-width: 2.75rem;
+  }
+
+  .screen--buzzer > .mute-chip {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .screen--buzzer > .mute-chip > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 500px) {
   .screen--buzzer .player-score {
     position: static;
     grid-area: 1 / 2;
     align-self: start;
-    padding-inline-end: 0;
   }
 
   .screen--buzzer .player-score + .standings {
-    margin-top: var(--space-6);
+    margin-top: calc(var(--space-6) + var(--space-3));
   }
 }
 

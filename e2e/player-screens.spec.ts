@@ -409,7 +409,16 @@ for (const viewport of [
       const parts = await page.locator('.buzzer-status > *').all();
       const boxes = [button, ...(await Promise.all(parts.map(box)))];
       const score = page.getByText('Your score: 2');
-      if (state.started) boxes.push(await box(score));
+      if (state.started) {
+        boxes.push(await box(score));
+        const chip = await box(page.getByRole('button', { name: /Sound (on|off)/ }));
+        const text = await score.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().right;
+        });
+        expect(text, `${name} score runs under the chip`).toBeLessThanOrEqual(chip.x);
+      }
       const list = page.getByRole('list');
       if ((await list.count()) > 0) boxes.push(await box(list));
 

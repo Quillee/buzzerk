@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -8,9 +8,19 @@ import type { RoomCode } from '../domain/types';
 import { createMemoryStore } from '../recovery/fakePorts';
 import type { KeyValueStore } from '../recovery/ports';
 import type { SoundCue } from '../sound/cues';
+import type { PlayerState } from '../session/playerStore';
 import { createRecordingAudio, type RecordingAudio } from '../sound/fakeAudio';
 import { DOUBLE_CLICK_SETTLE_MS } from '../screens/usePressGuard';
 import { createFakeNetwork } from '../transport/fakeTransport';
+import { PlayerScreen } from '../screens/PlayerScreen';
+import {
+  armedRoom,
+  createFakePlayerStore,
+  idleRoom,
+  lockedRoom,
+  overRoom,
+  player,
+} from '../screens/fakeStores';
 import { RECOVERY_OFF } from './context';
 import { createAppRouter } from './createAppRouter';
 import { createAppSound, type AppSound } from './sound';
@@ -179,5 +189,45 @@ describe('sound wiring', () => {
     await userEvent.click(again);
 
     expect(audio.unlockCalls).toBe(2);
+  });
+
+  describe('a player that comes back to the room', () => {
+    const alice = player('a', 'Alice');
+    const bob = player('b', 'Bob');
+    const players = [alice, bob];
+
+    function renderPlayer(status: 'connected' | 'connecting', room: ReturnType<typeof idleRoom>) {
+      const audio = createRecordingAudio();
+      const sound = createAppSound({ audio, storage: createMemoryStore(), foreground: null });
+      sound.engine.unlock();
+      const store = createFakePlayerStore({ status, playerId: alice.id, room });
+      render(<PlayerScreen store={store} sound={sound} />);
+      const set = (next: Partial<PlayerState>) => {
+        act(() => {
+          store.setState(next);
+        });
+      };
+      const heard = (): readonly SoundCue[] => audio.played.map((entry) => entry.cue);
+      return { set, heard };
+    }
+
+    it('plays no cue on the first snapshot back after a reconnect', () => {
+      const { set, heard } = renderPlayer('connected', idleRoom(players));
+      set({ room: armedRoom(players) });
+      expect(heard()).toEqual(['buzzerOpen']);
+
+      set({ status: 'reconnecting', reason: 'reconnecting', graceEndsAt: null });
+      set({ status: 'connected', reason: null, room: overRoom(players) });
+
+      expect(heard()).toEqual(['buzzerOpen']);
+    });
+
+    it('plays no cue on the first snapshot after a join that lands mid-question', () => {
+      const { set, heard } = renderPlayer('connecting', armedRoom(players));
+
+      set({ status: 'connected', room: lockedRoom(players, bob.id) });
+
+      expect(heard()).toEqual([]);
+    });
   });
 });
