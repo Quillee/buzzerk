@@ -7,19 +7,38 @@ const LOCAL_PEER_ENV = {
   VITE_PEER_SECURE: 'false',
 };
 
+// PeerJS has default STUN and relay servers. Chromium runs the real games, so it reaches no outside host.
+const LOCAL_ONLY = {
+  args: [
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE *.local',
+  ],
+};
+
+const IS_CI = Boolean(process.env.CI);
+const CI_WORKERS = 2;
+
 const ACCESSIBILITY_SPEC = /accessibility\.spec\.ts$/;
 const PHONE_GAME_SPEC = /phone-game\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
+  forbidOnly: IS_CI,
+  retries: IS_CI ? 1 : 0,
+  ...(IS_CI
+    ? {
+        workers: CI_WORKERS,
+        reporter: [['list'], ['github'], ['html', { open: 'never' }]],
+      }
+    : {}),
   use: {
     baseURL: 'http://localhost:5173/buzzerk/',
+    trace: IS_CI ? 'retain-on-failure' : 'off',
   },
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], launchOptions: LOCAL_ONLY },
     },
     {
       name: 'phone-small-webkit',
@@ -33,7 +52,7 @@ export default defineConfig({
     },
     {
       name: 'phone-android-chromium',
-      use: { ...devices['Pixel 5'] },
+      use: { ...devices['Pixel 5'], launchOptions: LOCAL_ONLY },
       testMatch: [ACCESSIBILITY_SPEC, PHONE_GAME_SPEC],
     },
   ],
