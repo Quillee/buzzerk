@@ -51,7 +51,7 @@ function useNoticeSpace(noticeRef: RefObject<HTMLElement | null>) {
     const observer = new ResizeObserver(() => {
       root.style.setProperty('--reconnect-notice-height', `${notice.offsetHeight}px`);
     });
-    observer.observe(notice);
+    observer.observe(notice, { box: 'border-box' });
     return () => {
       observer.disconnect();
       root.style.removeProperty('--reconnect-notice-height');

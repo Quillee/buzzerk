@@ -704,6 +704,8 @@
 }
 
 .screen--under-notice {
+  --buzzer-edges: var(--space-2) + max(var(--space-3), env(safe-area-inset-bottom));
+
   padding-top: calc(var(--reconnect-notice-height, 0px) + var(--space-2));
 }
 

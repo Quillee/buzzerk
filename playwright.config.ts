@@ -8,6 +8,7 @@ const LOCAL_PEER_ENV = {
 };
 
 // PeerJS has default STUN and relay servers. Chromium runs the real games, so it reaches no outside host.
+// The WebKit projects have no such block: do not give them a test with a real connection.
 const LOCAL_ONLY = {
   args: [
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE *.local',
@@ -16,6 +17,8 @@ const LOCAL_ONLY = {
 
 const IS_CI = Boolean(process.env.CI);
 const CI_WORKERS = 2;
+// Under the CI job limit, so that a run with many failures still ends in time to upload its report.
+const CI_GLOBAL_TIMEOUT_MS = 20 * 60_000;
 
 const ACCESSIBILITY_SPEC = /accessibility\.spec\.ts$/;
 const PHONE_GAME_SPEC = /phone-game\.spec\.ts$/;
@@ -28,6 +31,7 @@ export default defineConfig({
   ...(IS_CI
     ? {
         workers: CI_WORKERS,
+        globalTimeout: CI_GLOBAL_TIMEOUT_MS,
         reporter: [['list'], ['github'], ['html', { open: 'never' }]],
       }
     : {}),

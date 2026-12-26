@@ -614,3 +614,31 @@ test('the reconnect notice shows the countdown for the host to return', async ({
   await page.goto('harness/components.html?view=reconnect-notice');
   await expect(page.locator('.reconnect-notice')).toContainText('120 seconds left');
 });
+
+test('a notch shrinks the buzzer under the notice only by the space it takes', async ({ page }) => {
+  const insets = { top: 47, bottom: 34 };
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto('harness/components.html?view=reconnect-notice');
+  await page.evaluate(() => document.fonts.ready);
+  const notice = page.locator('.reconnect-notice');
+  const button = page.locator('.screen--buzzer .buzzer');
+  const plain = { notice: await box(notice), button: await box(button), bottom: 16 };
+
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+  await expect.poll(async () => (await box(notice)).height).toBeGreaterThan(plain.notice.height);
+
+  const layoutHeight = () =>
+    page
+      .locator('.screen--buzzer')
+      .evaluate((screen) =>
+        parseFloat(getComputedStyle(screen).getPropertyValue('--reconnect-notice-height')),
+      );
+  await expect.poll(async () => (await box(notice)).height - (await layoutHeight())).toBe(0);
+
+  const taken =
+    (await box(notice)).height - plain.notice.height + Math.max(0, insets.bottom - plain.bottom);
+  const shrunk = plain.button.height - (await box(button)).height;
+  expect(shrunk).toBeGreaterThan(0);
+  expect(shrunk).toBeLessThanOrEqual(taken + 1);
+});
