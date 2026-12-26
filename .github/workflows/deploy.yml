@@ -72,6 +72,7 @@ jobs:
           path: playwright-report
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
 
   deploy:
     needs: [check, e2e]
